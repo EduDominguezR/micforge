@@ -1,0 +1,124 @@
+import { Theme } from "theme.slint";
+import { Dropdown } from "dropdown.slint";
+import { Navigation } from "nav.slint";
+
+// El selector solo es el botón: abre el overlay único de la raíz. Sin lista
+// propia, sin capturador de clic, sin PopupWindow y sin ScrollView.
+export component StudioSelect inherits Rectangle {
+    in property <[string]> model;
+    in property <int> current-index: 0;
+    in property <bool> preset-style: false;
+    in property <bool> enabled: true;
+    in property <string> name;
+    in property <int> owner;
+    in property <length> window-height: 720px;
+    in property <length> window-width: 960px;
+    in property <bool> cut-style: false;
+
+    property <string> choice: root.current-index >= 0 && root.current-index < root.model.length
+        ? root.model[root.current-index] : "Seleccionar";
+    property <bool> cut: root.cut-style || Theme.cut;
+    property <int> focus-tick: Dropdown.focus-request;
+    changed focus-tick => {
+        if (!Dropdown.open && Dropdown.return-owner == root.owner) { focus.focus(); }
+    }
+
+    function open-options() {
+        if root.model.length == 0 || !root.enabled { return; }
+        Dropdown.show(root.owner, root.absolute-position.x, root.absolute-position.y,
+            root.width, root.height, root.current-index, root.model);
+    }
+
+    min-width: 77px;
+    min-height: 33px;
+    vertical-stretch: 0;
+    border-radius: root.cut ? 0px : (root.preset-style ? 16px : 9px);
+    border-width: 0px;
+    background: transparent;
+    forward-focus: focus;
+    accessible-role: combobox;
+    accessible-label: root.name;
+    accessible-enabled: root.enabled;
+    accessible-value: root.choice;
+    accessible-expandable: true;
+    accessible-action-expand => { if root.enabled { root.open-options(); } }
+
+    // Fondo: Path de esquinas cortadas en Cyberpunk, Rectangle en los otros temas.
+    Rectangle {
+        visible: !root.cut;
+        border-radius: root.preset-style ? 16px : 9px;
+        border-width: 1px;
+        border-color: focus.has-focus || (root.preset-style && Theme.gamer) ? Theme.accent : Theme.line;
+        background: pointer.has-hover && root.enabled ? Theme.panel.mix(Theme.accent, 0.14) : Theme.panel;
+    }
+    Path {
+        visible: root.cut;
+        width: 100%; height: 100%;
+        viewbox-width: 100; viewbox-height: 33;
+        fill: Theme.bg;
+        stroke: focus.has-focus ? Theme.secondary : Theme.accent;
+        stroke-width: 1px;
+        MoveTo { x: 7; y: 0.5; }
+        LineTo { x: 100; y: 0.5; }
+        LineTo { x: 100; y: 25; }
+        LineTo { x: 93; y: 32.5; }
+        LineTo { x: 0.5; y: 32.5; }
+        LineTo { x: 0.5; y: 7; }
+        Close {}
+    }
+    HorizontalLayout {
+        padding-left: 9px;
+        padding-right: 9px;
+        spacing: 5px;
+        Text {
+            text: root.choice;
+            font-family: root.cut ? Theme.display : Theme.family;
+            font-size: 13px;
+            font-weight: root.cut ? 600 : 400;
+            color: root.enabled ? (root.cut ? Theme.accent : Theme.text) : Theme.quiet;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+        Text {
+            text: "⌄";
+            font-family: root.cut ? Theme.display : Theme.family;
+            color: Theme.accent;
+            vertical-alignment: center;
+            horizontal-stretch: 0;
+        }
+    }
+    focus := FocusScope {
+        width: 100%;
+        height: 100%;
+        enabled: root.enabled;
+        changed has-focus => { if (focus.has-focus) { Navigation.focus-label = root.name; } }
+        key-pressed(event) => {
+            if root.model.length == 0 { return reject; }
+            if !Dropdown.open {
+                if event.text == Key.Return || event.text == " " { root.open-options(); return accept; }
+                return reject;
+            }
+            if event.text == Key.UpArrow || event.text == Key.DownArrow {
+                Dropdown.move-by(event.text == Key.UpArrow ? -1 : 1);
+                return accept;
+            }
+            if event.text == Key.Escape { Dropdown.close(); return accept; }
+            if event.text == Key.Return || event.text == " " {
+                Dropdown.choose(Dropdown.highlighted);
+                return accept;
+            }
+            return reject;
+        }
+        pointer := TouchArea {
+            width: 100%;
+            height: 100%;
+            enabled: root.enabled && root.model.length > 0;
+            mouse-cursor: MouseCursor.pointer;
+            clicked => { focus.focus(); root.open-options(); }
+        }
+    }
+}
+
+// Misma API que StudioSelect, con estilo de esquina cortada permanente.
+export component CutSelect inherits StudioSelect { cut-style: true; }

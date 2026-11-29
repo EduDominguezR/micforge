@@ -1,0 +1,684 @@
+import "../../assets/fonts/barlowcondensed-600.ttf";
+import "../../assets/fonts/barlowcondensed-700.ttf";
+import "../../assets/fonts/chakrapetch-500.ttf";
+import "../../assets/fonts/chakrapetch-700.ttf";
+import "../../assets/fonts/plusjakartasans-500.ttf";
+import "../../assets/fonts/plusjakartasans-700.ttf";
+import "../../assets/fonts/spacegrotesk-500.ttf";
+// spacegrotesk-600: sin usos (Forge Reading solo se usa en peso normal)
+import "../../assets/fonts/teko-500.ttf";
+// teko-600: sin usos (Forge Numeric solo en peso normal)
+import "../../assets/fonts/cyber-rajdhani.ttf";
+import "../../assets/fonts/cyber-orbitron.ttf";
+import "../../assets/fonts/cyber-mono.ttf";
+import "../../assets/fonts/cyber-jp.ttf";
+// DejaVuSans eliminado: ninguna familia del tema lo referencia.
+import { StudioSlider } from "slider.slint";
+import { Theme } from "theme.slint";
+import { StudioSelect, CutSelect } from "select.slint";
+import { Dropdown, DropdownOwner } from "dropdown.slint";
+import { Navigation } from "nav.slint";
+import { CyberDeck } from "cyber-deck.slint";
+import { PresetSlot } from "preset-bar.slint";
+import { AeroDeck } from "aero-deck.slint";
+import { StudioDeck } from "studio-deck.slint";
+import { StudioButton, StudioCheck, StudioInput, StudioPill } from "controls.slint";
+export { Theme, Dropdown }
+export { TestState } from "teststate.slint";
+export { Navigation } from "nav.slint";
+
+component Label inherits Text {
+    color: Theme.text;
+    font-family: Theme.family;
+    font-size: 14px;
+    vertical-alignment: center;
+}
+
+component Meta inherits Label {
+    color: Theme.quiet;
+    font-size: 12px;
+}
+
+component Card inherits Rectangle {
+    border-radius: Theme.radius;
+    border-width: Theme.cut ? 0px : 1px;
+    border-color: Theme.line;
+    background: Theme.cut ? transparent : @linear-gradient(135deg, Theme.panel, Theme.bg);
+
+    if Theme.cut: Image {
+        width: parent.width;
+        height: parent.height;
+        source: @image-url("bevel-card.svg");
+        image-fit: fill;
+        colorize: Theme.panel;
+    }
+}
+
+export component Studio inherits Window {
+    title: "MicForge";
+    icon: @image-url("../../assets/icon.png");
+    default-font-family: Theme.family;
+    preferred-width: 960px;
+    preferred-height: 620px;
+    min-width: 820px;
+    min-height: 540px;
+    background: Theme.bg;
+
+    in property <int> theme-index;
+    in property <int> variant-index;
+    in property <int> accent-index;
+    in property <[string]> variants;
+    in property <[string]> inputs;
+    in property <[string]> cables;
+    in property <[string]> headphones;
+    in property <int> input-index: 0;
+    in property <int> cable-index: 0;
+    in property <int> headphone-index: 0;
+    in property <bool> has-cable: false;
+    in property <bool> running: false;
+    in property <bool> retrying: false;
+    in property <bool> monitor: false;
+    in property <bool> muted: false;
+    in property <bool> clipped: false;
+    in property <bool> rgb-split: false;
+    in property <float> gate-threshold: -40;
+    in property <bool> gate-open: false;
+    in property <float> input-meter;
+    in property <float> output-meter;
+    pure function quantized(level: float) -> float { return round(clamp(level, 0, 1) * 7) / 7; }
+    out property <float> visual-energy: root.running && !root.muted ? root.quantized(root.output-meter) : 0;
+    in property <float> gain;
+    in property <string> gain-text;
+    in property <string> input-text: "— dBFS";
+    in property <string> output-text: "— dBFS";
+    in property <string> reduction-text: "0.0 dB";
+    in property <string> status;
+    in property <string> startup;
+    in property <string> feedback;
+    in property <image> scope-image;
+    in property <image> eq-image;
+    in property <[float]> band-values;
+    in property <[string]> band-labels;
+    in property <[bool]> stage-values;
+    property <[string]> stage-labels: root.theme-index == 1
+        ? ["HPF", "ICE BREAKER", "FIREWALL", "EQ", "OVERCLOCK", "COMP", "SAFETY GOVERNOR"]
+        : ["Paso alto", "Supresión", "Gate", "EQ", "Ganancia", "Compresor", "Limitador"];
+    out property <string> theme-name: root.theme-index == 1 ? "Cyberpunk" : root.theme-index == 2 ? "GAMER" : "AURA";
+    out property <string> variant-name: root.variants.length > root.variant-index && root.variant-index >= 0
+        ? root.variants[root.variant-index] : "";
+    property <[string]> accent-model: root.theme-index == 0
+        ? ["Rosa", "Azul", "Verde"]
+        : root.variant-index == 1
+            ? ["Magenta", "Cian", "Violeta"]
+            : ["Amarillo", "Arasaka", "Militech"];
+
+    callback dropdown-picked(int, int);
+    callback nav-back();
+    callback theme-changed(int);
+    callback variant-changed(int);
+    callback accent-changed(int);
+    callback gain-changed(float);
+    in property <float> denoise-percent: 100;
+    callback denoise-changed(float);
+    callback gate-changed(float);
+    callback band-changed(int, float);
+    callback stage-changed(int, bool);
+    callback device-changed(int, int);
+    callback toggle-monitor();
+    callback toggle-mute();
+    callback toggle-engine();
+    in property <bool> auto-start-audio;
+    in property <bool> start-with-windows;
+    callback change-auto-start(bool);
+    callback change-start-with-windows(bool);
+    in property <bool> minimize-to-tray;
+    in property <bool> close-to-tray;
+    callback change-close-to-tray(bool);
+    in property <bool> mute-hotkey;
+    callback change-tray(bool);
+    callback change-hotkey(bool);
+    callback restore-tray();
+    callback taskbar-created();
+    callback refresh-devices();
+    callback open-guide();
+    in property <bool> bundles-cable: false;
+    in property <bool> installing-cable: false;
+    in property <string> install-step: "Preparando…";
+    in property <float> install-shift: 0;
+    in property <bool> show-reboot: false;
+    callback close-install();
+    callback reboot-now();
+    callback uninstall-cable();
+    in property <string> diagnostics;
+    in property <string> queue-counters;
+    in property <string> latency;
+    callback measure();
+    in property <[float]> dynamics;
+    callback dynamics-changed(int, float);
+    in property <[string]> eq-presets;
+    in property <[string]> mic-presets;
+    in property <int> eq-preset-index;
+    in property <int> mic-preset-index;
+    in property <string> eq-preset-status;
+    in property <string> mic-preset-status;
+    property <PresetSlot> eq-slot: { names: root.eq-presets, selected: root.eq-preset-index, status: root.eq-preset-status };
+    property <PresetSlot> mic-slot: { names: root.mic-presets, selected: root.mic-preset-index, status: root.mic-preset-status };
+    out property <bool> preset-modified: root.eq-slot.status != "" || root.mic-slot.status != "";
+    in property <[float]> mic-extra;
+    callback extra-changed(int, float);
+    callback select-preset(int, int);
+    callback manage-preset(int);
+    callback preset-action(int, bool);
+    in property <bool> cyber-cursor;
+    callback test-cyber();
+    in-out property <bool> show-presets;
+    in property <int> manage-kind;
+    in-out property <int> manage-pending;
+    in-out property <string> manage-name;
+    in-out property <string> manage-path;
+    in-out property <bool> manage-eq: true;
+    in property <bool> manage-user;
+    in property <bool> manage-saved;
+    in property <bool> manage-writable;
+    in property <bool> manage-modified;
+    in property <string> manage-warning;
+    in-out property <string> manage-message;
+    in-out property <bool> config-open: false;
+    callback change-config-open(bool);
+
+    if !root.show-presets: VerticalLayout {
+        padding: 14px;
+        spacing: Theme.space-2;
+
+        // Cabecera común: no vive dentro de los decks condicionales, así el
+        // selector de tema nunca destruye el componente que lo invoca.
+        Card {
+            height: 56px;
+            border-radius: Theme.cut ? (Theme.gamer ? Theme.radius-s : 0px) : Theme.radius-m;
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 8px;
+                spacing: 10px;
+                Rectangle {
+                    width: 34px;
+                    height: 34px;
+                    border-radius: Theme.cut ? (Theme.gamer ? 3px : 0px) : 12px;
+                    background: @linear-gradient(135deg, Theme.accent, Theme.secondary);
+                    Text {
+                        text: "~";
+                        font-size: 22px;
+                        color: Theme.bg;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 0px;
+                    Label {
+                        text: Navigation.view == 1 ? (root.theme-index == 1 ? "MICFORGE › CONFIGURACIÓN" : "MicForge › Configuración")
+                            : Navigation.view == 2 ? "MicForge › Presets"
+                            : (root.theme-index == 1 ? "KROSH-9 // AUDIO DECK" : "MicForge · " + root.theme-name);
+                        font-family: root.theme-index == 1 ? Theme.display : Theme.family;
+                        font-weight: 700;
+                        font-size: root.theme-index == 1 ? 18px : 17px;
+                        color: root.theme-index == 1 ? Theme.accent : Theme.text;
+                        visible: true;
+                    }
+                    Label {
+                        text: root.theme-index == 1 && root.variant-index == 1 ? "ER // 2076" : "MICFORGE / PROCESADOR DE AUDIO";
+                        font-family: root.theme-index == 1 ? "MicForge Terminal" : Theme.family;
+                        font-size: 11px;
+                        color: Theme.quiet;
+                    }
+                }
+                Image {
+                    source: Theme.mark;
+                    width: 28px; height: 28px;
+                    image-fit: contain;
+                    visible: root.theme-index == 1 && Theme.has-mark;
+                }
+                Rectangle { horizontal-stretch: 1; }
+                StudioSelect {
+                    window-height: root.height;
+                    width: 118px;
+                    model: ["AURA", "Cyberpunk", "GAMER"];
+                    current-index: root.theme-index;
+                    name: "Tema";
+                    owner: DropdownOwner.theme;
+                }
+                StudioSelect {
+                    window-height: root.height;
+                    width: 132px;
+                    model: root.variants;
+                    current-index: root.variant-index;
+                    name: "Variante";
+                    owner: DropdownOwner.variant;
+                }
+                StudioSelect {
+                    window-height: root.height;
+                    width: root.theme-index == 1 ? 116px : 106px;
+                    model: root.accent-model;
+                    current-index: root.accent-index;
+                    name: "Acento";
+                    owner: DropdownOwner.accent;
+                    visible: root.theme-index != 2;
+                }
+            }
+        }
+
+        Rectangle {
+            clip: true;
+            VerticalLayout {
+                min-width: 760px;
+                spacing: 10px;
+                if root.theme-index == 1: CyberDeck {
+                    eq-preset: root.eq-slot; mic-preset: root.mic-slot;
+                    select-preset(kind, index) => { root.select-preset(kind, index); }
+                    manage-preset(kind) => { root.manage-preset(kind); }
+                    window-height: root.height; running: root.running; muted: root.muted;
+                    warning: root.clipped; glitch: root.rgb-split; cursor-on: root.cyber-cursor;
+                    latency: root.latency; feedback: root.feedback; input-text: root.input-text;
+                    signal: root.input-meter; gain: root.gain; gate: root.gate-threshold;
+                    bands: root.band-values; frequencies: root.band-labels;
+                    curve: root.eq-image; scope: root.scope-image;
+                    toggle-mute => { root.toggle-mute(); }
+                    change-gain(value) => { root.gain-changed(value); }
+                    change-gate(value) => { root.gate-changed(value); }
+                    change-band(index, value) => { root.band-changed(index, value); }
+                }
+                if root.theme-index == 0: StudioDeck {
+                    eq-preset: root.eq-slot; mic-preset: root.mic-slot;
+                    select-preset(kind, index) => { root.select-preset(kind, index); }
+                    manage-preset(kind) => { root.manage-preset(kind); }
+                    window-height: root.height; muted: root.muted; running: root.running; clipped: root.clipped;
+                    gate-open: root.gate-open; gate: root.gate-threshold;
+                    input-db: root.input-text; level: root.quantized(root.input-meter);
+                    gain: root.gain; denoise: root.denoise-percent;
+                    bands: root.band-values; frequencies: root.band-labels; curve: root.eq-image; scope: root.scope-image;
+                    change-band(index, next) => { root.band-changed(index, next); }
+                    change-gain(next) => { root.gain-changed(next); }
+                    change-denoise(next) => { root.denoise-changed(next); }
+                    change-gate(next) => { root.gate-changed(next); }
+                    toggle-mute => { root.toggle-mute(); }
+                }
+                if root.theme-index == 2: AeroDeck {
+                    eq-preset: root.eq-slot; mic-preset: root.mic-slot;
+                    select-preset(kind, index) => { root.select-preset(kind, index); }
+                    manage-preset(kind) => { root.manage-preset(kind); }
+                    window-height: root.height; muted: root.muted; running: root.running; clipped: root.clipped;
+                    variant: root.variant-index; variants: root.variants; latency: root.latency; feedback: root.feedback;
+                    input-db: root.input-text; level: root.input-meter; energy: root.visual-energy;
+                    gain: root.gain; gate: root.gate-threshold; bands: root.band-values; frequencies: root.band-labels;
+                    curve: root.eq-image; scope: root.scope-image;
+                    change-band(index, next) => { root.band-changed(index, next); }
+                    change-gain(next) => { root.gain-changed(next); }
+                    change-gate(next) => { root.gate-changed(next); }
+                    toggle-mute => { root.toggle-mute(); }
+                }
+
+                Card {
+                    VerticalLayout {
+                        padding-left: 14px;
+                        padding-right: 14px;
+                        padding-top: 8px;
+                        padding-bottom: 8px;
+                        spacing: 6px;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Label { text: "Configuración"; font-weight: 700; font-size: 16px; }
+                            Meta {
+                                text: root.has-cable ? "Dispositivos, sistema y procesamiento"
+                                    : "Dispositivos, sistema y procesamiento · VB-CABLE no instalado";
+                                overflow: elide;
+                            }
+                            Rectangle { horizontal-stretch: 1; }
+                            StudioButton {
+                                compact: true;
+                                focus-id: 1;
+                                text: root.config-open ? "Ocultar" : "Mostrar";
+                                clicked => { root.change-config-open(!root.config-open); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if root.show-presets: Rectangle {
+        clip: true;
+        VerticalLayout {
+            min-width: 760px;
+            padding: 20px;
+            spacing: 10px;
+            HorizontalLayout {
+                alignment: space-between;
+                Label { text: root.manage-kind == 0 ? "Presets de ecualizador" : "Presets de micrófono"; font-weight: 700; font-size: 22px; }
+                StudioButton { text: "← Volver"; name: "Volver a la vista principal"; clicked => { root.nav-back(); } }
+            }
+            if root.manage-warning != "": Meta { text: root.manage-warning; wrap: word-wrap; }
+            StudioSelect {
+                window-height: root.height;
+                name: "Preset seleccionado";
+                owner: DropdownOwner.manage-preset;
+                enabled: root.manage-pending == 0;
+                model: root.manage-kind == 0 ? root.eq-presets : root.mic-presets;
+                current-index: root.manage-kind == 0 ? root.eq-preset-index : root.mic-preset-index;
+            }
+            if root.manage-modified: Meta { text: "Modificado"; }
+            Meta { text: "Nombre para guardar, renombrar o duplicar"; }
+            StudioInput { text <=> root.manage-name; placeholder: "Nombre de preset"; enabled: root.manage-writable && root.manage-pending == 0; }
+            if root.manage-kind == 1: StudioCheck { text: "Incluir el EQ actual al guardar"; checked <=> root.manage-eq; enabled: root.manage-writable && root.manage-pending == 0; }
+            HorizontalLayout {
+                spacing: 8px;
+                StudioButton { text: "Guardar como…"; enabled: root.manage-writable && root.manage-pending == 0; clicked => { root.preset-action(1, false); } }
+                StudioButton { text: "Guardar cambios"; enabled: root.manage-writable && root.manage-user && root.manage-pending == 0; clicked => { root.preset-action(2, false); } }
+                StudioButton { text: "Renombrar"; enabled: root.manage-writable && root.manage-user && root.manage-pending == 0; clicked => { root.preset-action(3, false); } }
+                StudioButton { text: "Duplicar"; enabled: root.manage-writable && root.manage-saved && root.manage-pending == 0; clicked => { root.preset-action(4, false); } }
+                StudioButton { text: "Eliminar…"; enabled: root.manage-writable && root.manage-user && root.manage-pending == 0; clicked => { root.preset-action(5, false); } }
+            }
+            StudioButton { text: "Restablecer de fábrica"; enabled: root.manage-pending == 0; clicked => { root.preset-action(6, false); } }
+            Meta { text: "Ruta completa del archivo .toml para importar o exportar"; }
+            StudioInput { text <=> root.manage-path; placeholder: "C:/Usuarios/.../mi-preset.toml"; enabled: root.manage-pending == 0; }
+            HorizontalLayout {
+                alignment: start;
+                spacing: 8px;
+                StudioButton { text: "Importar"; enabled: root.manage-writable && root.manage-pending == 0; clicked => { root.preset-action(7, false); } }
+                StudioButton { text: "Exportar"; enabled: root.manage-saved && root.manage-pending == 0; clicked => { root.preset-action(8, false); } }
+            }
+            Meta { text: root.manage-message; wrap: word-wrap; }
+            if root.manage-pending != 0: HorizontalLayout {
+                alignment: start;
+                spacing: 8px;
+                StudioButton { text: "Confirmar"; primary: true; clicked => { root.preset-action(root.manage-pending, true); } }
+                StudioButton { text: "Cancelar"; clicked => { root.manage-pending = 0; root.manage-message = ""; } }
+            }
+            Rectangle { vertical-stretch: 1; }
+        }
+    }
+    // Avanzado: panel superpuesto, no empuja el HUD.
+    Rectangle {
+        visible: root.config-open;
+        x: 0; y: 0; width: root.width; height: root.height;
+        z: 150;
+        background: Theme.bg.with-alpha(0.85);
+        TouchArea { clicked => { root.change-config-open(false); } }
+    }
+    Rectangle {
+        visible: root.config-open;
+        x: 12px; y: 12px;
+        width: root.width - 24px; height: root.height - 24px;
+        z: 160;
+        clip: true;
+        background: Theme.menu-bg;
+        border-width: 1px;
+        border-color: Theme.line;
+        if root.config-open: VerticalLayout {
+                            spacing: 10px;
+                             HorizontalLayout {
+                                 spacing: Theme.space-2;
+                                 StudioButton {
+                                     compact: true;
+                                     text: "← Volver";
+                                     name: "Volver a la vista principal";
+                                     clicked => { root.nav-back(); }
+                                 }
+                                 Rectangle { horizontal-stretch: 1; }
+                             }
+
+
+                            HorizontalLayout {
+                                spacing: 12px;
+
+                                Card {
+                                    horizontal-stretch: 1;
+                                    VerticalLayout {
+                                        padding: 12px;
+                                        spacing: 6px;
+                                        Label { text: "Ruta de audio"; font-weight: 700; font-size: 16px; }
+                                        StudioCheck { text: "Con Windows"; checked: root.start-with-windows; toggled(checked) => { root.change-start-with-windows(checked); } }
+                                        StudioCheck { text: "Procesar al abrir"; checked: root.auto-start-audio; toggled(checked) => { root.change-auto-start(checked); } }
+                                        StudioCheck { text: "Minimizar a bandeja"; checked: root.minimize-to-tray; toggled(checked) => { root.change-tray(checked); } }
+                                        StudioCheck { text: "Silenciar con Ctrl+Mayús+M"; checked: root.mute-hotkey; toggled(checked) => { root.change-hotkey(checked); } }
+                                        StudioCheck { text: "Cerrar a bandeja"; checked: root.close-to-tray; toggled(checked) => { root.change-close-to-tray(checked); } }
+                                        Meta { text: "Micrófono físico"; }
+                                        StudioSelect {
+                                            window-height: root.height;
+                                            model: root.inputs; current-index: root.input-index;
+                                            name: "Micrófono";
+                                            owner: DropdownOwner.mic;
+                                            enabled: !root.running;
+                                        }
+                                        Meta { text: "Salida virtual"; }
+                                        StudioSelect {
+                                            window-height: root.height;
+                                            model: root.cables; current-index: root.cable-index;
+                                            name: "Cable virtual";
+                                            owner: DropdownOwner.cable;
+                                            enabled: !root.running;
+                                        }
+                                        if !root.has-cable && !root.installing-cable: StudioButton {
+                                            compact: true;
+                                            text: "VB-CABLE no instalado · " + (root.bundles-cable ? "Instalar" : "Descargar");
+                                            clicked => { root.open-guide(); }
+                                        }
+                                        if !root.has-cable && root.installing-cable: Meta { text: "Instalando VB-CABLE…"; }
+                                        if root.show-reboot: StudioButton {
+                                            compact: true;
+                                            text: "Reiniciar ahora";
+                                            clicked => { root.reboot-now(); }
+                                        }
+                                        if root.has-cable: StudioButton {
+                                            compact: true;
+                                            text: "Desinstalar cable";
+                                            clicked => { root.uninstall-cable(); }
+                                        }
+                                        if root.has-cable: Meta {
+                                            text: "En Discord, Chrome u OBS, selecciona CABLE Output como micrófono.";
+                                            wrap: word-wrap;
+                                        }
+                                        Meta { text: "Audífonos"; }
+                                        StudioSelect {
+                                            window-height: root.height;
+                                            model: root.headphones; current-index: root.headphone-index;
+                                            name: "Audífonos";
+                                            owner: DropdownOwner.headphones;
+                                            enabled: !root.running;
+                                        }
+                                        HorizontalLayout {
+                                            spacing: 8px;
+                                            StudioCheck { text: "Escucharme"; checked: root.monitor; toggled(checked) => { root.toggle-monitor(); } }
+                                            StudioButton { compact: true; text: "Actualizar"; enabled: !root.running; clicked => { root.refresh-devices(); } }
+                                        }
+                                        HorizontalLayout {
+                                            spacing: 8px;
+                                            StudioButton {
+                                                text: root.running ? "Detener" : root.retrying ? "Cancelar reintentos" : "Iniciar";
+                                                enabled: root.running || root.retrying || root.has-cable;
+                                                primary: !root.running;
+                                                clicked => { root.toggle-engine(); }
+                                            }
+                                            StudioButton {
+                                                text: root.muted ? "Reactivar" : "Silenciar";
+                                                clicked => { root.toggle-mute(); }
+                                            }
+                                        }
+                                        Meta { text: "Latencia interna · " + (root.latency == "" ? "—" : root.latency) + " · extremo a extremo requiere loopback"; }
+                                        if root.queue-counters != "": Meta { text: root.queue-counters; wrap: word-wrap; }
+                                        Meta { text: root.status; wrap: word-wrap; }
+                                    }
+                                }
+
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 10px;
+                                    Card {
+                                        VerticalLayout {
+                                            padding: 12px;
+                                            spacing: 6px;
+                                            Label { text: "Etapas de procesamiento"; font-weight: 700; font-size: 16px; }
+                                            for enabled[index] in root.stage-values: StudioCheck {
+                                                checked: enabled;
+                                                text: root.stage-labels[index];
+                                                toggled(checked) => { root.stage-changed(index, checked); }
+                                            }
+                                            if root.theme-index != 0: HorizontalLayout {
+                                                Meta { text: "Supresión " + Math.round(root.denoise-percent) + "%"; }
+                                                StudioSlider { name: "Intensidad de supresión"; maximum: 100; step: 1; value: root.denoise-percent; changed(value) => { root.denoise-changed(value); } }
+                                            }
+                                        }
+                                    }
+                                    Card {
+                                        VerticalLayout {
+                                            padding: 12px;
+                                            spacing: 6px;
+                                            Label { text: "Compresor y limitador"; font-weight: 700; font-size: 16px; }
+                                            for value[index] in root.dynamics: VerticalLayout {
+                                                spacing: 0px;
+                                                Meta { text: ["Umbral dB", "Ratio", "Ataque ms", "Liberación ms"][index] + " · " + Math.round(value * 10) / 10; }
+                                                StudioSlider {
+                                                    name: ["Umbral compresor", "Ratio compresor", "Ataque compresor", "Liberación compresor"][index];
+                                                    minimum: [-60, 1, 0.2, 5][index]; maximum: [0, 20, 100, 2000][index];
+                                                    step: [0.5, 0.1, 0.2, 5][index]; value: value;
+                                                    changed(next) => { root.dynamics-changed(index, next); }
+                                                }
+                                            }
+                                            for value[index] in root.mic-extra: VerticalLayout {
+                                                spacing: 0px;
+                                                Meta { text: ["Paso alto Hz", "Cierre gate dB", "Compensación dB", "Techo dB"][index] + " · " + Math.round(value * 10) / 10; }
+                                                StudioSlider {
+                                                    name: ["Paso alto", "Cierre gate", "Compensación", "Techo del limitador"][index];
+                                                    minimum: [20, -95, 0, -18][index]; maximum: [300, -6, 20, -0.1][index];
+                                                    step: [1, 0.5, 0.5, 0.1][index]; value: value;
+                                                    changed(next) => { root.extra-changed(index, next); }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                Meta { text: root.diagnostics; overflow: elide; horizontal-stretch: 1; }
+                                if root.theme-index == 1: StudioButton {
+                                    compact: true; text: "TEST CYBER";
+                                    clicked => { root.test-cyber(); }
+                                }
+                                StudioButton { compact: true; text: "Medir RAM"; clicked => { root.measure(); } }
+                            }
+                        }
+    }
+    // Overlay persistente en la raíz: nunca PopupWindow, siempre existe y solo cambia visible.
+    Rectangle {
+        visible: root.installing-cable;
+        x: 0; y: 0; width: root.width; height: root.height;
+        background: Theme.bg;
+        VerticalLayout {
+            padding: 48px; spacing: 16px; alignment: center;
+            Label { text: "Instalando cable de audio virtual"; font-size: 22px; font-weight: 700; horizontal-alignment: center; }
+            Meta { text: root.install-step; wrap: word-wrap; horizontal-alignment: center; }
+            Rectangle {
+                width: 260px; height: 6px; background: Theme.panel; border-radius: 3px;
+                Rectangle { x: root.install-shift * 208px; width: 52px; height: 6px; background: Theme.accent; border-radius: 3px; }
+            }
+            HorizontalLayout {
+                alignment: center; spacing: 10px;
+                StudioButton { text: "Reintentar"; clicked => { root.open-guide(); } }
+                StudioButton { text: "Cerrar"; clicked => { root.close-install(); } }
+            }
+        }
+    }
+    // Único overlay de desplegables: último hijo de la ventana, siempre existe.
+    property <int> dropdown-rows: min(Dropdown.model.length, Dropdown.max-rows);
+    property <length> dropdown-list-h: root.dropdown-rows * Dropdown.row-h + 8px;
+    property <length> dropdown-list-w: max(Dropdown.anchor-w, 140px);
+    property <length> dropdown-list-x: clamp(Dropdown.anchor-x, 0px, max(0px, root.width - root.dropdown-list-w));
+    property <int> dropdown-focus-tick: Dropdown.focus-request;
+    changed dropdown-focus-tick => { if (Dropdown.open) { keys.focus(); } }
+    property <length> dropdown-list-y: Dropdown.anchor-y + Dropdown.anchor-h + 4px + root.dropdown-list-h > root.height
+        ? max(0px, Dropdown.anchor-y - root.dropdown-list-h - 4px)
+        : Dropdown.anchor-y + Dropdown.anchor-h + 4px;
+    Rectangle {
+        visible: Dropdown.open;
+        x: 0; y: 0; width: root.width; height: root.height;
+        z: 200;
+        TouchArea {
+            enabled: Dropdown.scrim-armed;
+            clicked => { Dropdown.close(); }
+            scroll-event(event) => { return accept; }
+        }
+    }
+    Rectangle {
+        visible: Dropdown.open;
+        x: root.dropdown-list-x; y: root.dropdown-list-y;
+        width: root.dropdown-list-w; height: root.dropdown-list-h;
+        z: 210;
+        background: Theme.menu-bg;
+        border-width: 1px;
+        border-color: Theme.cut ? Theme.accent : Theme.line;
+        Path {
+            visible: Theme.cut;
+            opacity: 1.0;
+            width: 100%; height: 100%;
+            viewbox-width: 100; viewbox-height: 100;
+            fill: Theme.menu-bg;
+            stroke: Theme.accent;
+            stroke-width: 1px;
+            MoveTo { x: 6; y: 0.5; }
+            LineTo { x: 100; y: 0.5; }
+            LineTo { x: 100; y: 94; }
+            LineTo { x: 94; y: 99.5; }
+            LineTo { x: 0.5; y: 99.5; }
+            LineTo { x: 0.5; y: 6; }
+            Close {}
+        }
+        Rectangle {
+            clip: true;
+            x: 4px; y: 4px;
+            width: parent.width - 8px; height: parent.height - 8px;
+            Rectangle {
+                y: -Dropdown.offset;
+                width: 100%;
+                VerticalLayout {
+                    spacing: 0;
+                    for caption[index] in Dropdown.model: Rectangle {
+                        height: 30px;
+                        background: index == Dropdown.highlighted
+                            ? (Theme.cut ? Theme.accent : Theme.accent.mix(Theme.menu-bg, 0.82))
+                            : transparent;
+                        Text {
+                            x: 6px; width: parent.width - 12px; height: parent.height;
+                            text: caption;
+                            font-family: Theme.cut ? Theme.display : Theme.family;
+                            font-size: 13px;
+                            font-weight: Theme.cut ? 600 : 400;
+                            color: Theme.cut && index == Dropdown.highlighted ? #000000 : Theme.text;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        choice-action := TouchArea {
+                            clicked => { Dropdown.choose(index); }
+                            scroll-event(event) => { Dropdown.move-by(event.delta-y > 0 ? 1 : -1); return accept; }
+                        }
+                    }
+                }
+            }
+        }
+        keys := FocusScope {
+            enabled: Dropdown.open;
+            key-pressed(event) => {
+                if event.text == Key.UpArrow || event.text == Key.DownArrow {
+                    Dropdown.move-by(event.text == Key.UpArrow ? -1 : 1);
+                    return accept;
+                }
+                if event.text == Key.Escape { Dropdown.close(); return accept; }
+                if event.text == Key.Return || event.text == " " {
+                    Dropdown.choose(Dropdown.highlighted);
+                    return accept;
+                }
+                return reject;
+            }
+        }
+    }
+}

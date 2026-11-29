@@ -1,0 +1,273 @@
+import { PresetBar, PresetSlot } from "preset-bar.slint";
+import { DropdownOwner } from "dropdown.slint";
+import { Theme } from "theme.slint";
+import { StudioSlider } from "slider.slint";
+
+component Readout inherits Text {
+    font-family: "Forge Numeric"; font-size: 19px; color: Theme.accent;
+    vertical-alignment: center; overflow: elide;
+}
+component Caption inherits Text {
+    font-family: Theme.family; font-size: 15px; color: Theme.quiet;
+    vertical-alignment: center; overflow: elide;
+}
+component Heading inherits Caption {
+    font-family: Theme.display; font-size: 22px; font-weight: 700; color: Theme.text;
+}
+component Chassis inherits Rectangle {
+    in property <color> edge: Theme.line;
+    Image {
+        width: parent.width; height: parent.height;
+        source: @image-url("../../assets/gamer/chassis.png", nine-slice(16));
+        image-fit: fill;
+    }
+    Rectangle {
+        width: parent.width - 24px; height: 1px; x: 12px; y: parent.height - 1px;
+        background: root.edge;
+    }
+    for i in 4: Rectangle {
+        x: mod(i, 2) == 0 ? (i == 0 ? 14px : 5px) : parent.width - (i == 3 ? 20px : 11px);
+        y: i < 2 ? 5px : parent.height - 11px;
+        width: 6px; height: 6px; border-radius: 3px;
+        background: @linear-gradient(135deg, #505662, #101114);
+        Rectangle { width: 4px; height: 1px; background: #08090b; }
+    }
+    @children
+}
+component Dial inherits VerticalLayout {
+    in property <string> name;
+    in property <float> minimum: -12;
+    in property <float> maximum: 12;
+    in property <float> value;
+    callback changed(float);
+    padding: 5px; spacing: 3px;
+    Caption { text: root.name; horizontal-alignment: center; }
+    StudioSlider {
+        mode: 2; height: 66px; name: root.name; minimum: root.minimum; maximum: root.maximum;
+        value: root.value; changed(next) => { root.changed(next); }
+    }
+    Readout {
+        text: (root.value > 0 ? "+" : "") + round(root.value * 10) / 10 + " dB";
+        color: root.value > 0 ? Theme.accent : Theme.secondary;
+        horizontal-alignment: center;
+    }
+}
+export component AeroDeck inherits VerticalLayout {
+    in property <length> window-width;
+    in property <length> window-height;
+    in property <bool> muted;
+    in property <bool> running;
+    in property <bool> clipped;
+    in property <int> variant;
+    in property <string> latency;
+    in property <string> feedback;
+    in property <string> input-db;
+    in property <float> level;
+    in property <float> energy;
+    property <int> energy-step: round(clamp(root.energy, 0, 1) * 7);
+    property <int> meter-lit: root.muted ? 0 : round(clamp(root.level, 0, 1) * 24);
+    in property <float> gain;
+    in property <float> gate;
+    in property <[float]> bands;
+    in property <[string]> frequencies;
+    in property <image> curve;
+    in property <image> scope;
+    in property <PresetSlot> eq-preset;
+    in property <PresetSlot> mic-preset;
+    callback select-preset(int, int);
+    callback manage-preset(int);
+    callback change-band(int, float);
+    callback change-gain(float);
+    callback change-gate(float);
+    callback toggle-mute();
+    spacing: 12px;
+
+    Chassis {
+        min-height: 60px;
+        Image {
+            source: @image-url("../../assets/gamer/grid.png");
+            horizontal-tiling: repeat; vertical-tiling: repeat;
+            width: parent.width; height: parent.height;
+        }
+        HorizontalLayout {
+            padding: 13px; spacing: 12px;
+            if root.window-width >= 900px: HorizontalLayout {
+                width: 72px;
+                alignment: start; spacing: 6px;
+                Rectangle {
+                    width: 8px; height: 8px; border-radius: 4px;
+                    y: (parent.height - self.height) / 2;
+                    background: root.muted ? Theme.danger : root.running ? Theme.accent : Theme.quiet;
+                }
+                Text {
+                    text: ["VOLT", "MATRIX", "ROJO"][root.variant];
+                    color: Theme.text; font-size: 11px; font-weight: 700; font-family: Theme.display;
+                    vertical-alignment: center;
+                }
+            }
+            VerticalLayout {
+                Heading { text: "MICFORGE // AERO-DSP"; }
+                Readout { text: root.feedback != "" ? root.feedback : "48 kHz MONO  /  " + (root.running ? root.latency : "Motor detenido"); }
+            }
+            Caption { text: "●  DSP BUS"; color: root.feedback == "" ? Theme.quiet : Theme.secondary; horizontal-alignment: right; }
+        }
+        Rectangle { x: 13px; y: parent.height - 2px; width: 180px; height: 2px; background: Theme.accent; }
+    }
+    HorizontalLayout {
+        spacing: 12px;
+        Chassis {
+            horizontal-stretch: 1.32; min-height: 352px;
+            VerticalLayout {
+                padding: 14px; spacing: 9px;
+                HorizontalLayout {
+                    Heading { text: "Ecualizador paramétrico"; }
+                    Readout { text: "5 BANDAS"; horizontal-alignment: right; }
+                }
+                PresetBar {
+                    window-height: root.window-height; preset: root.eq-preset; name: "Preset de ecualizador"; owner: DropdownOwner.eq-preset;
+                    manage => { root.manage-preset(0); }
+                }
+                Rectangle {
+                    height: 150px; clip: true; background: #060709; border-width: 1px;
+                    border-color: Theme.secondary.with-alpha(0.55);
+                    for i in 25: Rectangle {
+                        x: parent.width * (i + 1) / 26; height: parent.height; width: 1px;
+                        background: Theme.secondary.with-alpha(mod(i + 1, 4) == 0 ? 0.13 : 0.045);
+                    }
+                    for i in 7: Rectangle {
+                        y: (i + 1) * parent.height / 8; width: parent.width; height: 1px;
+                        background: i == 3 ? Theme.accent.with-alpha(0.27) : Theme.secondary.with-alpha(0.08);
+                    }
+                    Image { width: parent.width; height: parent.height; image-fit: fill; source: root.curve; }
+                    if root.running: Image { width: parent.width; height: parent.height; image-fit: fill; source: root.scope; opacity: 0.15; }
+                    Rectangle {
+                        width: parent.width; height: 1px; y: 1px;
+                        background: @linear-gradient(90deg, Theme.secondary.with-alpha(0.24), transparent);
+                    }
+                    Caption { x: 10px; y: 6px; text: "RESPUESTA // 20 Hz – 20 kHz"; color: Theme.secondary; }
+                    Caption {
+                        x: 10px; y: parent.height - 24px; width: parent.width - 20px;
+                        text: "CURVA // " + (root.eq-preset.status != "" || root.eq-preset.selected <= 0
+                            ? "Personalizado" : root.eq-preset.names[root.eq-preset.selected]);
+                        color: Theme.accent;
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 5px;
+                    for value[index] in root.bands: Rectangle {
+                        min-height: 96px;
+                        background: #0d0e12; border-color: Theme.line; border-width: 1px;
+                        Dial {
+                            name: root.frequencies[index]; value: value;
+                            changed(next) => { root.change-band(index, next); }
+                        }
+                    }
+                }
+            }
+        }
+        Chassis {
+            horizontal-stretch: 1; min-height: 352px;
+            edge: (root.muted || root.energy > 0.82 ? Theme.danger : root.energy > 0.58 ? Theme.accent : Theme.secondary)
+                .with-alpha(root.muted ? 0.82 : 0.20 + root.energy * 0.58);
+            Rectangle {
+                x: 2px; y: 2px; width: parent.width - 4px; height: parent.height - 4px;
+                background: @linear-gradient(180deg,
+                    Theme.secondary.with-alpha(root.energy-step * 0.022), transparent);
+                animate background { duration: 300ms; }
+            }
+            VerticalLayout {
+                padding: 14px; spacing: 10px;
+                HorizontalLayout {
+                    Heading { text: "Preamplificador"; }
+                    Readout { text: "48 kHz MONO"; horizontal-alignment: right; }
+                }
+                PresetBar {
+                    window-height: root.window-height; preset: root.mic-preset; name: "Preset de micrófono"; owner: DropdownOwner.mic-preset;
+                    manage => { root.manage-preset(1); }
+                }
+                Rectangle {
+                    min-height: 66px; background: #0a0b0d; border-width: 1px; border-color: Theme.line;
+                    VerticalLayout {
+                        padding: 8px; spacing: 4px;
+                        HorizontalLayout {
+                            Caption { text: root.clipped && !root.muted ? "ENTRADA SATURADA" : "AFTERBURNER"; }
+                            Readout {
+                                text: root.muted ? "SILENCIADO" : root.input-db;
+                                color: root.muted ? Theme.danger.mix(Theme.text, 0.62) : Theme.accent;
+                                horizontal-alignment: right;
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 2px;
+                            for i in 24: Image {
+                                height: 13px; min-width: 5px; preferred-width: 5px; horizontal-stretch: 1;
+                                source: @image-url("afterburner-segment.svg");
+                                image-fit: fill;
+                                colorize: i >= root.meter-lit ? Theme.panel.mix(Theme.line, 0.5)
+                                    : i < 14 ? Theme.secondary : i < 20 ? Theme.accent : Theme.danger;
+                            }
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 7px;
+                    Chassis {
+                        min-height: 96px;
+                        Dial {
+                            name: "Ganancia de previo"; minimum: 0; maximum: 20; value: root.gain;
+                            changed(next) => { root.change-gain(next); }
+                        }
+                    }
+                    Chassis {
+                        min-height: 96px;
+                        Dial {
+                            name: "Umbral del gate"; minimum: -85; maximum: -5; value: root.gate;
+                            changed(next) => { root.change-gate(next); }
+                        }
+                    }
+                }
+                Rectangle { vertical-stretch: 1; }
+                Rectangle {
+                    height: 64px; background: #0a0b0d; border-width: 1px; border-color: Theme.line;
+                    Caption { x: 9px; width: parent.width - 119px; text: root.muted ? "MIC SILENCIADO" : root.running ? "CANAL ACTIVO" : "MOTOR DETENIDO"; }
+                    Rectangle {
+                        x: keycap.x; y: 13px; width: 88px; height: 48px;
+                        border-radius: 6px;
+                        background: Theme.bg.mix(black, 0.55);
+                    }
+                    keycap := Rectangle {
+                        x: parent.width - 103px; y: 9px;
+                        width: 88px; height: 48px; border-radius: 6px;
+                        accessible-role: button; accessible-label: root.muted ? "Reactivar micrófono" : "Silenciar micrófono";
+                        accessible-action-default => { root.toggle-mute(); }
+                        forward-focus: keys;
+                        Rectangle {
+                            x: 0px; y: keypress.pressed ? 4px : 0px;
+                            width: parent.width; height: parent.height; border-radius: parent.border-radius;
+                            border-color: keys.has-focus ? Theme.text : root.muted ? Theme.danger : Theme.accent;
+                            border-width: keys.has-focus ? 2px : 1px;
+                            background: @linear-gradient(180deg,
+                                keypress.pressed ? Theme.gamer-key-pressed : root.muted ? Theme.gamer-key-muted-top : Theme.gamer-key-top,
+                                Theme.bg);
+                            animate y, background { duration: 100ms; }
+                            Rectangle {
+                                x: 5px; y: 4px; width: parent.width - 10px; height: parent.height - 11px;
+                                border-radius: 4px; border-width: 1px;
+                                border-color: Theme.text.with-alpha(0.19); background: Theme.bg.with-alpha(0.24);
+                            }
+                            Rectangle { y: 8px; height: 2px; width: 43px; background: root.muted ? Theme.danger : Theme.accent; }
+                            Readout { text: "MIC KILL"; color: Theme.text; }
+                        }
+                        keys := FocusScope {
+                            key-pressed(event) => {
+                                if event.text == " " || event.text == Key.Return { root.toggle-mute(); return accept; }
+                                return reject;
+                            }
+                        }
+                        keypress := TouchArea { mouse-cursor: pointer; clicked => { keys.focus(); root.toggle-mute(); } }
+                    }
+                }
+            }
+        }
+    }
+}

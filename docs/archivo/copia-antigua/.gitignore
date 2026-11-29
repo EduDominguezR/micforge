@@ -1,0 +1,7 @@
+/target/
+/config.toml
+
+*.ppm
+medicion-*.csv
+Capturas/*.ppm
+

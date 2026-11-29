@@ -1,0 +1,498 @@
+diff --git a/src/audio/latency.rs b/src/audio/latency.rs
+new file mode 100644
+--- /dev/null
++++ b/src/audio/latency.rs
+@@ -0,0 +1,160 @@
++//! Instrumentación de latencia para `--selftest-latency`.
++//!
++//! Los callbacks solo escriben un entero en una serie preasignada (sin locks,
++//! sin asignaciones y sin I/O). El resumen se calcula en el hilo principal al
++//! terminar la prueba.
++
++use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
++
++const SLOTS: usize = 8192;
++
++struct Series {
++    len: AtomicU64,
++    values: Box<[AtomicU32]>,
++}
++
++impl Series {
++    fn new() -> Self {
++        Self {
++            len: AtomicU64::new(0),
++            values: (0..SLOTS).map(|_| AtomicU32::new(0)).collect(),
++        }
++    }
++
++    #[inline]
++    fn record(&self, micros: u32) {
++        let index = self.len.fetch_add(1, Relaxed) as usize;
++        if let Some(slot) = self.values.get(index) {
++            slot.store(micros, Relaxed);
++        }
++    }
++
++    fn summary(&self) -> Option<Summary> {
++        let len = self.len.load(Relaxed).min(SLOTS as u64) as usize;
++        if len == 0 {
++            return None;
++        }
++        let mut values: Vec<f64> = self.values[..len]
++            .iter()
++            .map(|value| f64::from(value.load(Relaxed)))
++            .collect();
++        values.sort_by(f64::total_cmp);
++        let mean = values.iter().sum::<f64>() / len as f64;
++        Some(Summary {
++            count: len,
++            mean,
++            p50: values[(len as f64 * 0.50) as usize],
++            p99: values[((len as f64 * 0.99) as usize).min(len - 1)],
++            max: *values.last().unwrap_or(&0.0),
++        })
++    }
++}
++
++struct Summary {
++    count: usize,
++    mean: f64,
++    p50: f64,
++    p99: f64,
++    max: f64,
++}
++
++pub struct Trace {
++    capture_period: Series,
++    capture_delay: Series,
++    ring: Series,
++    dsp: Series,
++    cable_fill: Series,
++    playback_fill: Series,
++    output_period: Series,
++    total: Series,
++}
++
++impl Default for Trace {
++    fn default() -> Self {
++        Self::new()
++    }
++}
++
++impl Trace {
++    pub fn new() -> Self {
++        Self {
++            capture_period: Series::new(),
++            capture_delay: Series::new(),
++            ring: Series::new(),
++            dsp: Series::new(),
++            cable_fill: Series::new(),
++            playback_fill: Series::new(),
++            output_period: Series::new(),
++            total: Series::new(),
++        }
++    }
++
++    #[inline]
++    pub fn capture_period(&self, us: u32) {
++        self.capture_period.record(us);
++    }
++    #[inline]
++    pub fn capture_delay(&self, us: u32) {
++        self.capture_delay.record(us);
++    }
++    #[inline]
++    pub fn ring(&self, us: u32) {
++        self.ring.record(us);
++    }
++    #[inline]
++    pub fn dsp(&self, us: u32) {
++        self.dsp.record(us);
++    }
++    #[inline]
++    pub fn cable_fill(&self, us: u32) {
++        self.cable_fill.record(us);
++    }
++    #[inline]
++    pub fn playback_fill(&self, us: u32) {
++        self.playback_fill.record(us);
++    }
++    #[inline]
++    pub fn output_period(&self, us: u32) {
++        self.output_period.record(us);
++    }
++    #[inline]
++    pub fn total(&self, us: u32) {
++        self.total.record(us);
++    }
++
++    /// Imprime media, p50 y p99 por etapa. Se llama fuera de los callbacks.
++    pub fn report(&self, seconds: u64) {
++        println!(
++            "MicForge --selftest-latency · {seconds} s · valores en ms (media / p50 / p99 / máx)"
++        );
++        let stages: [(&str, &Series); 8] = [
++            ("Periodo de captura", &self.capture_period),
++            ("Retardo de captura (timestamp→callback)", &self.capture_delay),
++            ("Tiempo en el ring", &self.ring),
++            ("DSP por bloque", &self.dsp),
++            ("Ocupación cola del cable", &self.cable_fill),
++            ("Buffer de reproducción", &self.playback_fill),
++            ("Periodo de salida", &self.output_period),
++            ("Total interno (captura→salida)", &self.total),
++        ];
++        for (name, series) in stages {
++            match series.summary() {
++                Some(summary) => println!(
++                    "{name:<44} {:>8.3} {:>8.3} {:>8.3} {:>8.3}  n={}",
++                    summary.mean / 1000.0,
++                    summary.p50 / 1000.0,
++                    summary.p99 / 1000.0,
++                    summary.max / 1000.0,
++                    summary.count
++                ),
++                None => println!("{name:<44} sin muestras"),
++            }
++        }
++        println!(
++            "Latencia interna: suma de retardo de captura, ring, cola del cable y buffer de salida."
++        );
++        println!(
++            "Latencia extremo a extremo: NO medida; requiere loopback (altavoz→micrófono o dos canales del mismo dispositivo)."
++        );
++    }
++}
+diff --git a/src/audio/wasapi.rs b/src/audio/wasapi.rs
+--- a/src/audio/wasapi.rs
++++ b/src/audio/wasapi.rs
+@@ -1,4 +1,5 @@
+ use super::buffer::AdaptiveBuffer;
++use super::latency::Trace;
+ use super::{drift::PlaybackClock, resample::Sinc, Devices};
+ use crate::{
+     config::{Audio, Dsp},
+@@ -121,6 +122,48 @@
+     Ok((input, output, monitor))
+ }
+ 
++fn select_probe(
++    devices: &Devices,
++    config: &Audio,
++) -> Result<(Device, Device), String> {
++    let host = host()?;
++    let input_name = if config.input.is_empty() {
++        devices
++            .default_input
++            .as_ref()
++            .or_else(|| devices.inputs.first())
++            .map(String::as_str)
++            .ok_or("Conecta un micrófono físico para medir la latencia.")?
++    } else {
++        &config.input
++    };
++    let input = unique(host.input_devices().map_err(|e| e.to_string())?, input_name)?;
++    let output_name = config
++        .monitor_device
++        .clone()
++        .or_else(|| {
++            host.default_output_device()
++                .as_ref()
++                .and_then(identify)
++        })
++        .or_else(|| {
++            host.output_devices()
++                .ok()
++                .and_then(|mut devices| devices.next())
++                .as_ref()
++                .and_then(identify)
++        })
++        .ok_or("Conecta una salida de audio para medir la latencia.")?;
++    if output_name.eq_ignore_ascii_case(input_name) {
++        return Err("La salida predeterminada no puede ser el mismo micrófono.".into());
++    }
++    let output = unique(
++        host.output_devices().map_err(|e| e.to_string())?,
++        &output_name,
++    )?;
++    Ok((input, output))
++}
++
+ #[derive(Default)]
+ struct Counters {
+     target_ms: AtomicU32,
+@@ -132,6 +175,14 @@
+     capture_empty: AtomicU64,
+     capture_delay_us: AtomicU64,
+     cable_delay_us: AtomicU64,
++    capture_period_us: AtomicU64,
++    output_period_us: AtomicU64,
++    ring_us: AtomicU64,
++    dsp_us: AtomicU64,
++    cable_fill_us: AtomicU64,
++    playback_fill_us: AtomicU64,
++    total_us: AtomicU64,
++    trace: Option<Arc<Trace>>,
+ }
+ 
+ struct Capture {
+@@ -144,6 +195,7 @@
+     filter: Sinc,
+     raw: HeapProd<f32>,
+     clipped: Arc<AtomicBool>,
++    last_callback: Option<Instant>,
+ }
+ 
+ impl Capture {
+@@ -198,6 +250,11 @@
+         if clipped {
+             self.clipped.store(true, Relaxed);
+         }
++        let ring = (self.raw.occupied_len() as u64 * 1_000_000 / u64::from(RATE)) as u32;
++        self.counters.ring_us.store(u64::from(ring), Relaxed);
++        if let Some(trace) = &self.counters.trace {
++            trace.ring(ring);
++        }
+     }
+ }
+ 
+@@ -206,6 +263,7 @@
+     cable: HeapProd<f32>,
+     monitor: Option<HeapProd<f32>>,
+     visual: HeapProd<Snapshot>,
++    trace: Option<Arc<Trace>>,
+ }
+ 
+ struct DspWorker {
+@@ -232,6 +290,7 @@
+                     mut cable,
+                     mut monitor,
+                     mut visual,
++                    trace,
+                 } = queues;
+                 // easyfft uses thread-local plans and scratch buffers. Warm them
+                 // here, on the DSP thread, before WASAPI starts.
+@@ -261,6 +320,7 @@
+                     empty = 0;
+                     gap_since = Instant::now();
+                     gap_reported = false;
++                    let started = Instant::now();
+                     for &sample in &block[..count] {
+                         if let Some(mut frame) = processor.push(sample, &params, |value| {
+                             if cable.try_push(value).is_err() {
+@@ -324,10 +384,21 @@
+     last: f32,
+     audition: bool,
+     params: Arc<Parameters>,
++    last_callback: Option<Instant>,
+ }
+ 
+ impl Playback {
+     fn fill<T: SizedSample + FromSample<f32>>(&mut self, data: &mut [T]) {
++        let now = Instant::now();
++        if let Some(previous) = self.last_callback.replace(now) {
++            let period = now.duration_since(previous).as_micros() as u32;
++            self.counters
++                .output_period_us
++                .store(u64::from(period), Relaxed);
++            if let Some(trace) = &self.counters.trace {
++                trace.output_period(period);
++            }
++        }
+         let wanted = !self.audition || self.params.monitor.load(Relaxed);
+         let ceiling = if self.params.limiter_enabled() {
+             self.params.ceiling()
+@@ -339,6 +410,13 @@
+             self.clock.set_target(self.target);
+         }
+         let occupancy = self.queue.occupied_len();
++        let fill = (occupancy as u64 * 1_000_000 / u64::from(RATE)) as u32;
++        self.counters
++            .playback_fill_us
++            .store(u64::from(fill), Relaxed);
++        if let Some(trace) = &self.counters.trace {
++            trace.playback_fill(fill);
++        }
+         if !self.primed && occupancy >= self.target {
+             self.primed = true;
+             self.phase = 1.0;
+@@ -370,6 +448,17 @@
+                 (self.last * self.gate).clamp(-ceiling, ceiling),
+             ));
+         }
++        if !self.audition {
++            let total = self.counters.capture_delay_us.load(Relaxed)
++                + self.counters.ring_us.load(Relaxed)
++                + self.counters.cable_fill_us.load(Relaxed)
++                + self.counters.cable_delay_us.load(Relaxed);
++            let total = total.min(u64::from(u32::MAX)) as u32;
++            self.counters.total_us.store(u64::from(total), Relaxed);
++            if let Some(trace) = &self.counters.trace {
++                trace.total(total);
++            }
++        }
+     }
+ }
+ 
+@@ -394,12 +483,27 @@
+         .build_input_stream(
+             config,
+             move |data: &[T], info| {
++                let now = Instant::now();
++                if let Some(previous) = capture.last_callback.replace(now) {
++                    let period = now.duration_since(previous).as_micros() as u32;
++                    capture
++                        .counters
++                        .capture_period_us
++                        .store(u64::from(period), Relaxed);
++                    if let Some(trace) = &capture.counters.trace {
++                        trace.capture_period(period);
++                    }
++                }
+                 let t = info.timestamp();
+                 if let Some(delay) = t.callback.duration_since(&t.capture) {
++                    let delay = delay.as_micros() as u32;
+                     capture
+                         .counters
+                         .capture_delay_us
+-                        .store(delay.as_micros() as u64, Relaxed);
++                        .store(u64::from(delay), Relaxed);
++                    if let Some(trace) = &capture.counters.trace {
++                        trace.capture_delay(delay);
++                    }
+                 }
+                 capture.record(data);
+             },
+@@ -484,6 +588,7 @@
+         last: 0.0,
+         audition,
+         params,
++        last_callback: None,
+     };
+     let stream = format_stream!(
+         supported.sample_format(),
+@@ -504,13 +609,43 @@
+     _worker: DspWorker,
+     visual: HeapCons<Snapshot>,
+     error: Arc<AtomicBool>,
++    trace: Option<Arc<Trace>>,
+ }
+ 
+ impl Engine {
+     pub fn start(settings: &Audio, dsp: &Dsp, params: Arc<Parameters>) -> Result<Self, String> {
+-        let (input, output, monitor) = select(&devices()?, settings)?;
++        Self::start_impl(settings, dsp, params, None, false)
++    }
++
++    /// Igual que `start`, pero usa la salida predeterminada de Windows (no exige
++    /// VB-CABLE) y comparte una traza de latencia con quien la solicite.
++    pub fn start_probe(
++        settings: &Audio,
++        dsp: &Dsp,
++        params: Arc<Parameters>,
++    ) -> Result<Self, String> {
++        let trace = Arc::new(Trace::new());
++        Self::start_impl(settings, dsp, params, Some(trace), true)
++    }
++
++    fn start_impl(
++        settings: &Audio,
++        dsp: &Dsp,
++        params: Arc<Parameters>,
++        trace: Option<Arc<Trace>>,
++        probe: bool,
++    ) -> Result<Self, String> {
++        let (input, output, monitor) = if probe {
++            let (input, output) = select_probe(&devices()?, settings)?;
++            (input, output, None)
++        } else {
++            select(&devices()?, settings)?
++        };
+         let error = Arc::new(AtomicBool::new(false));
+-        let counters = Arc::new(Counters::default());
++        let counters = Arc::new(Counters {
++            trace: trace.clone(),
++            ..Counters::default()
++        });
+         let supported = input.default_input_config().map_err(|e| e.to_string())?;
+         validate(&supported)?;
+         let rate = supported.sample_rate().0;
+@@ -555,6 +690,7 @@
+             filter: Sinc::new(rate, RATE),
+             raw: producer,
+             clipped: clipped.clone(),
++            last_callback: None,
+         };
+         let worker = DspWorker::start(
+             dsp.clone(),
+@@ -564,6 +700,7 @@
+                 cable,
+                 monitor,
+                 visual: visual_producer,
++                trace: trace.clone(),
+             },
+             clipped,
+             counters.clone(),
+@@ -589,7 +726,23 @@
+             _worker: worker,
+             visual,
+             error,
++            trace,
+         })
++    }
++
++    pub fn trace(&self) -> Option<&Arc<Trace>> {
++        self.trace.as_ref()
++    }
++
++    pub fn latency_counters(&self) -> String {
++        let c = &self.counters;
++        format!(
++            "Contadores · capture_empty {} · cable_over {} · monitor_over {} · underruns {}",
++            c.capture_empty.load(Relaxed),
++            c.cable_over.load(Relaxed),
++            c.monitor_over.load(Relaxed),
++            c.cable_under.load(Relaxed) + c.monitor_under.load(Relaxed)
++        )
+     }
+ 
+     pub fn wasapi_latency_ms(&self) -> f32 {
+diff --git a/src/ui/mod.rs b/src/ui/mod.rs
+--- a/src/ui/mod.rs
++++ b/src/ui/mod.rs
+@@ -290,6 +290,14 @@
+         };
+         if ui.get_latency().as_str() != latency {
+             ui.set_latency(latency.into());
++        }
++        let counters = self
++            .engine
++            .as_ref()
++            .map(audio::Engine::latency_counters)
++            .unwrap_or_default();
++        if ui.get_queue_counters().as_str() != counters {
++            ui.set_queue_counters(counters.into());
+         }
+     }
+ 
+diff --git a/src/ui/app.slint b/src/ui/app.slint
+--- a/src/ui/app.slint
++++ b/src/ui/app.slint
+@@ -151,6 +151,7 @@
+     callback reboot-now();
+     callback uninstall-cable();
+     in property <string> diagnostics;
++    in property <string> queue-counters;
+     in property <string> latency;
+     callback measure();
+     in property <[float]> dynamics;
+@@ -544,7 +545,8 @@
+                                                 clicked => { root.toggle-mute(); }
+                                             }
+                                         }
+-                                        Meta { text: "Latencia · " + (root.latency == "" ? "—" : root.latency); }
++                                        Meta { text: "Latencia interna · " + (root.latency == "" ? "—" : root.latency) + " · extremo a extremo requiere loopback"; }
++                                        if root.queue-counters != "": Meta { text: root.queue-counters; wrap: word-wrap; }
+                                         Meta { text: root.status; wrap: word-wrap; }
+                                     }
+                                 }

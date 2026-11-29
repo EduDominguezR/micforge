@@ -1,0 +1,10 @@
+* text=auto
+*.sh text eol=lf
+*.yml text eol=lf
+Cargo.lock text eol=lf
+*.ppm binary
+*.svg -text
+*.png binary
+*.ico binary
+*.ttf binary
+

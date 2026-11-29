@@ -1,0 +1,178 @@
+import { PresetBar, PresetSlot } from "preset-bar.slint";
+import { DropdownOwner } from "dropdown.slint";
+import { Theme } from "theme.slint";
+import { StudioSlider } from "slider.slint";
+
+component Caption inherits Text {
+    color: Theme.quiet; font-family: Theme.family; font-size: 12px;
+    vertical-alignment: center; overflow: elide;
+}
+component Heading inherits Caption {
+    color: Theme.text; font-family: Theme.display; font-size: 18px; font-weight: 700;
+}
+component Surface inherits Rectangle {
+    border-radius: 24px; background: @linear-gradient(145deg, Theme.panel, Theme.panel.mix(Theme.bg, 0.79));
+    border-width: 1px; border-color: Theme.line;
+    animate background { duration: 380ms; }
+    @children
+}
+
+export component StudioDeck inherits VerticalLayout {
+    in property <length> window-height;
+    in property <bool> muted;
+    in property <bool> running;
+    in property <bool> clipped;
+    in property <bool> gate-open;
+    in property <float> gate;
+    in property <string> input-db;
+    in property <float> level;
+    in property <float> gain;
+    in property <float> denoise;
+    in property <[float]> bands;
+    in property <[string]> frequencies;
+    in property <image> curve;
+    in property <image> scope;
+    in property <PresetSlot> eq-preset;
+    in property <PresetSlot> mic-preset;
+    callback select-preset(int, int);
+    callback manage-preset(int);
+    callback change-band(int, float);
+    callback change-gain(float);
+    callback change-denoise(float);
+    callback change-gate(float);
+    callback toggle-mute();
+    spacing: 10px;
+
+    HorizontalLayout {
+        spacing: 10px;
+        Surface {
+            horizontal-stretch: 1.42;
+            VerticalLayout {
+                padding: 14px; spacing: 6px;
+                Heading { text: "Contorno armónico"; }
+                Caption { text: "Ecualizador de cinco bandas"; }
+                PresetBar {
+                    window-height: root.window-height; preset: root.eq-preset; name: "Preset de ecualizador"; owner: DropdownOwner.eq-preset; focus-id: 2;
+                    manage => { root.manage-preset(0); }
+                }
+
+                Rectangle {
+                    height: 132px; clip: true; border-radius: 16px;
+                    background: Theme.warm ? #f0efea : #1d2028;
+                    border-width: 1px; border-color: Theme.line;
+                    Rectangle { width: parent.width; height: 1px; y: parent.height / 2; background: Theme.line; }
+                    Image { source: root.curve; width: parent.width; height: parent.height; image-fit: fill; }
+                    HorizontalLayout {
+                        y: parent.height - 20px; width: parent.width; height: 16px;
+                        for label in root.frequencies: Caption { text: label; horizontal-alignment: center; font-size: 10px; }
+                    }
+                    if root.running && !root.muted: Image {
+                        source: root.scope; width: parent.width; height: parent.height; image-fit: fill; opacity: 0.10;
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 3px;
+                    for value[index] in root.bands: VerticalLayout {
+                        spacing: 2px;
+                        StudioSlider {
+                            name: "Banda " + root.frequencies[index];
+                            min-height: 84px; mode: 1; minimum: -12; maximum: 12; value: value;
+                            changed(next) => { root.change-band(index, next); }
+                        }
+                        Caption { horizontal-alignment: center; text: ["SUB", "WARM", "BODY", "CLARITY", "AIR"][index]; font-size: 10px; }
+                        Caption { horizontal-alignment: center; text: root.frequencies[index]; font-size: 11px; }
+                    }
+                }
+            }
+        }
+        Surface {
+            horizontal-stretch: 1;
+            border-color: root.muted ? Theme.danger.with-alpha(0.48) : Theme.secondary.with-alpha(0.15 + root.level * 0.42);
+            VerticalLayout {
+                padding: 14px; spacing: 7px;
+                Heading { text: "Cápsula de voz"; }
+                Caption { text: "Preamplificador y presencia"; }
+                PresetBar {
+                    window-height: root.window-height; preset: root.mic-preset; name: "Preset de micrófono"; owner: DropdownOwner.mic-preset; focus-id: 3;
+                    manage => { root.manage-preset(1); }
+                }
+
+                Rectangle {
+                    min-height: 54px; border-radius: 14px;
+                    background: Theme.warm ? #f0efea : #1d2028;
+                    VerticalLayout {
+                        padding: 8px; spacing: 6px;
+                        HorizontalLayout {
+                            Caption { text: "Resonancia de entrada"; }
+                            Caption {
+                                text: root.muted ? "Silenciado" : root.clipped ? "Entrada saturada" : root.input-db;
+                                horizontal-alignment: right;
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 2px;
+                            for i in 18: Rectangle {
+                                height: 7px; min-width: 5px; border-radius: 4px;
+                                background: !root.muted && root.level * 18 > i
+                                    ? (i < 11 ? Theme.secondary : (i < 15 ? #94c2ff : Theme.danger))
+                                    : Theme.line.with-alpha(0.45);
+                                animate background { duration: 115ms; }
+                            }
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 10px;
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 0px;
+                        Caption { text: "Ganancia  +" + round(root.gain * 10) / 10 + " dB"; }
+                        StudioSlider { name: "Ganancia"; value: root.gain; changed(next) => { root.change-gain(next); } }
+                    }
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 0px;
+                        Caption {
+                            text: "Gate " + round(root.gate) + " dB · " + (root.gate-open ? "abierto" : "cerrado");
+                        }
+                        StudioSlider {
+                            name: "Umbral del gate"; minimum: -85; maximum: -5; step: 1; value: root.gate;
+                            changed(next) => { root.change-gate(next); }
+                        }
+                    }
+                }
+                VerticalLayout {
+                    spacing: 0px;
+                    Caption { text: "Colchón ambiental  " + round(root.denoise) + "%"; }
+                    StudioSlider {
+                        name: "Colchón ambiental"; maximum: 100; step: 1; value: root.denoise;
+                        changed(next) => { root.change-denoise(next); }
+                    }
+                }
+                Rectangle { vertical-stretch: 1; min-height: 2px; }
+                mute := Rectangle {
+                    height: 46px; border-radius: 23px;
+                    animate background { duration: 150ms; }
+                    background: (root.muted ? #f28468 : Theme.secondary).mix(Theme.bg, mute-control.pressed ? 0.78 : 1);
+                    border-width: mute-keys.has-focus ? 2px : 1px; border-color: Theme.text.with-alpha(0.6);
+                    forward-focus: mute-keys;
+                    accessible-role: button;
+                    accessible-label: root.muted ? "Reactivar micrófono" : "Silenciar micrófono";
+                    Text {
+                        text: root.muted ? "Micrófono silenciado" : root.running ? "Micrófono activo" : "Micrófono disponible";
+                        color: #182327; font-family: Theme.family; font-weight: 700;
+                    }
+                    mute-keys := FocusScope {
+                        key-pressed(event) => {
+                            if event.text == " " || event.text == Key.Return { root.toggle-mute(); return accept; }
+                            return reject;
+                        }
+                    }
+                    mute-control := TouchArea {
+                        mouse-cursor: MouseCursor.pointer; clicked => { mute-keys.focus(); root.toggle-mute(); }
+                    }
+                }
+            }
+        }
+    }
+}

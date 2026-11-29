@@ -1,0 +1,52 @@
+import { Theme } from "theme.slint";
+import { DropdownOwner } from "dropdown.slint";
+import { StudioSelect, CutSelect } from "select.slint";
+import { CutButton } from "cyber-controls.slint";
+import { StudioButton } from "controls.slint";
+
+export struct PresetSlot {
+    names: [string],
+    selected: int,
+    status: string,
+}
+
+export component PresetBar inherits HorizontalLayout {
+    in property <length> window-height;
+    in property <PresetSlot> preset;
+    in property <string> name;
+    in property <int> owner;
+    out property <bool> modified: root.preset.status != "";
+    callback manage();
+    spacing: 6px;
+    if Theme.cut: CutSelect {
+        window-height: root.window-height; min-width: 121px; name: root.name; owner: root.owner;
+        preset-style: true; model: root.preset.names; current-index: root.preset.selected;
+    }
+    if !Theme.cut: StudioSelect {
+        window-height: root.window-height; min-width: 121px; name: root.name; owner: root.owner;
+        preset-style: true; model: root.preset.names; current-index: root.preset.selected;
+    }
+    if root.modified: Rectangle {
+        border-radius: Theme.cut ? 0px : 8px;
+        border-width: 1px;
+        border-color: Theme.cut ? (Theme.gamer ? Theme.accent : Theme.cyber-secondary-text) : transparent;
+        background: Theme.cut ? Theme.bg : transparent;
+        Text {
+            vertical-alignment: center; horizontal-alignment: center;
+            color: Theme.cut ? (Theme.gamer ? Theme.accent : Theme.cyber-secondary-text) : Theme.text;
+            font-family: Theme.cut ? Theme.display : Theme.family;
+            font-size: 12px; font-weight: 600;
+            text: Theme.cut || Theme.gamer ? "MOD" : "● Modificado";
+            accessible-role: text; accessible-label: "Modificado";
+        }
+    }
+    if Theme.cut: CutButton {
+        width: 42px; min-height: 30px; skew: true; text: "···"; name: "Gestionar " + root.name;
+        solid: Theme.anime;
+        clicked => { root.manage(); }
+    }
+    if !Theme.cut: StudioButton {
+        width: 36px; compact: true; text: "···"; name: "Gestionar " + root.name;
+        clicked => { root.manage(); }
+    }
+}

@@ -1,0 +1,41 @@
+name: Publicar MicForge
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: stable-x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release --locked
+      - run: Copy-Item target/release/micforge.exe MicForge-Windows-x64.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MicForge-Windows-x64
+          path: MicForge-Windows-x64.exe
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: MicForge-Windows-x64
+      - run: sha256sum MicForge-Windows-x64.exe > SHA256SUMS
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: gh release create "$RELEASE_TAG" --verify-tag --generate-notes MicForge-Windows-x64.exe SHA256SUMS

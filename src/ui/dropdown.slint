@@ -1,0 +1,67 @@
+import { Theme } from "theme.slint";
+
+// Dueños de los desplegables: una constante por selector, sin deducir por texto.
+export global DropdownOwner {
+    out property <int> theme: 0;
+    out property <int> variant: 1;
+    out property <int> accent: 2;
+    out property <int> mic: 3;
+    out property <int> cable: 4;
+    out property <int> headphones: 5;
+    out property <int> eq-preset: 6;
+    out property <int> mic-preset: 7;
+    out property <int> manage-preset: 8;
+}
+
+// Estado único de todos los desplegables. La lista vive en la raíz de app.slint.
+export global Dropdown {
+    in-out property <[string]> model;
+    in-out property <length> anchor-x;
+    in-out property <length> anchor-y;
+    in-out property <length> anchor-w;
+    in-out property <length> anchor-h;
+    in-out property <length> window-w;
+    in-out property <length> window-h;
+    in-out property <int> owner;
+    in-out property <int> current-index;
+    in-out property <bool> open;
+    in-out property <bool> scrim-armed: false;
+    in-out property <int> highlighted;
+    in-out property <length> offset;
+    out property <length> row-h: 30px;
+    out property <int> max-rows: 6;
+    in-out property <int> focus-request: 0;
+    in-out property <int> return-owner: -1;
+    callback picked(int, int);
+
+    public function move-by(delta: int) {
+        if root.model.length == 0 { return; }
+        root.highlighted = max(0, min(root.model.length - 1, root.highlighted + delta));
+        root.offset = max(0px, min(root.highlighted * root.row-h - root.row-h * 2, root.model.length * root.row-h - min(root.model.length, root.max-rows) * root.row-h));
+    }
+    public function show(owner: int, x: length, y: length, w: length, h: length, current: int, items: [string]) {
+        root.model = items;
+        root.owner = owner;
+        root.anchor-x = x;
+        root.anchor-y = y;
+        root.anchor-w = w;
+        root.anchor-h = h;
+        root.current-index = current;
+        root.highlighted = max(0, min(items.length - 1, current));
+        root.offset = max(0px, min(root.highlighted * root.row-h - root.row-h * 2, items.length * root.row-h - min(items.length, root.max-rows) * root.row-h));
+        root.open = true;
+        root.scrim-armed = false;
+        root.return-owner = owner;
+        root.focus-request += 1;
+    }
+    public function close() {
+        root.open = false;
+        root.scrim-armed = false;
+        root.focus-request += 1;
+    }
+    public function choose(index: int) {
+        root.open = false;
+        root.focus-request += 1;
+        root.picked(root.owner, index);
+    }
+}

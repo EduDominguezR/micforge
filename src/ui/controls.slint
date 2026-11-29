@@ -1,0 +1,273 @@
+import { Theme } from "theme.slint";
+import { TestState } from "teststate.slint";
+
+export enum PresetButtonRole { legacy, save, secondary, danger, reset, nav }
+
+// Botón propio: píldora en Aura, bisel en Aero y corte angular en Cyberpunk.
+export component StudioButton inherits Rectangle {
+    in property <string> text;
+    in property <string> name: root.text;
+    in property <bool> enabled: true;
+    in property <bool> primary: false;
+    in property <bool> compact: false;
+    in property <bool> edge-solid: false;
+    in property <PresetButtonRole> preset-role: PresetButtonRole.legacy;
+    property <bool> preset: root.preset-role != PresetButtonRole.legacy;
+    property <bool> preset-save: root.preset-role == PresetButtonRole.save;
+    property <bool> preset-danger: root.preset-role == PresetButtonRole.danger;
+    property <bool> preset-reset: root.preset-role == PresetButtonRole.reset;
+    property <bool> preset-icon: root.preset-danger && Theme.preset-cyber;
+    in property <int> test-state: TestState.button-state;
+    property <bool> t-hover: action.has-hover || root.test-state == 0;
+    property <bool> t-pressed: action.pressed || root.test-state == 1;
+    property <bool> t-focus: keys.has-focus || root.test-state == 2;
+    property <bool> t-disabled: !root.enabled || root.test-state == 3;
+    callback clicked();
+
+    min-height: root.compact ? 30px : 36px;
+    min-width: label.preferred-width + (root.compact ? 20px : 30px) + (root.preset-icon ? 18px : 0px);
+    vertical-stretch: 0;
+    border-radius: Theme.cut ? (Theme.gamer ? Theme.radius-s : 0px) : root.preset ? Theme.radius-s : Theme.radius-m;
+    border-width: root.edge-solid ? 0px : root.preset && (root.t-focus || (root.preset-save && !Theme.accent-bright && !Theme.warm)) ? 2px : 1px;
+    border-color: root.preset ? (root.t-focus ? Theme.text
+        : !root.enabled ? Theme.preset-edge
+        : root.preset-reset || root.preset-danger ? Theme.danger
+        : root.preset-save ? Theme.preset-focus
+        : root.t-hover ? Theme.quiet : Theme.preset-edge)
+        : !root.enabled ? Theme.line.with-alpha(0.45)
+        : Theme.cut && root.t-disabled ? Theme.line.with-alpha(0.45)
+        : Theme.cut && root.t-focus ? Theme.secondary
+        : Theme.cut ? Theme.accent.with-alpha(0.7)
+        : keys.has-focus || root.primary ? Theme.accent
+        : action.has-hover ? Theme.accent.with-alpha(0.62) : Theme.line;
+    background: root.preset ? (!root.enabled ? Theme.preset-surface
+        : root.preset-save ? Theme.preset-save-bg
+        : root.preset-danger || root.preset-reset ? (root.t-hover ? Theme.preset-danger-hover : transparent)
+        : root.t-pressed || root.t-hover ? Theme.preset-hover : Theme.preset-recess)
+        : root.edge-solid ? transparent : !root.enabled ? Theme.panel.with-alpha(0.45)
+        : root.primary ? Theme.primary-bg
+        : Theme.gamer ? @linear-gradient(145deg,
+            Theme.panel.mix(Theme.accent, action.pressed ? 0.42 : action.has-hover ? 0.18 : 0.05),
+            Theme.bg)
+        : Theme.cut ? Theme.panel.mix(Theme.accent, root.t-disabled ? 0.02 : root.t-pressed ? 0.38 : root.t-hover ? 0.22 : 0.12)
+        : Theme.panel.mix(Theme.accent, action.pressed ? 0.26 : action.has-hover ? 0.11 : 0.02);
+    animate background { duration: 130ms; }
+    forward-focus: keys;
+    accessible-role: button;
+    accessible-label: root.name;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+
+    if root.edge-solid: Image {
+        width: 100%; height: 100%;
+        source: @image-url("../../assets/cyberpunk/edge-solid.png", nine-slice(7));
+        image-fit: fill;
+        colorize: root.t-disabled ? Theme.line : root.t-focus ? Theme.text : Theme.danger;
+    }
+    if root.edge-solid: Image {
+        x: 2px; y: 2px;
+        width: parent.width - 4px; height: parent.height - 4px;
+        source: @image-url("../../assets/cyberpunk/edge-solid.png", nine-slice(7));
+        image-fit: fill;
+        colorize: Theme.cyber-back-bg.mix(Theme.panel, root.t-pressed ? 0.65 : root.t-hover ? 0.82 : 1);
+    }
+    if root.preset-reset && Theme.preset-cyber && root.enabled: Image {
+        x: 1px; y: 1px; width: parent.width - 2px; height: parent.height - 2px;
+        source: @image-url("../../assets/cyberpunk/alert-tile.png");
+        horizontal-tiling: repeat; vertical-tiling: repeat;
+        colorize: Theme.danger; opacity: 0.18;
+    }
+    if root.preset-save && Theme.gamer && root.enabled: Rectangle {
+        x: 3px; y: parent.height - 5px;
+        width: parent.width - 6px; height: 3px;
+        background: root.t-pressed ? Theme.gamer-key-pressed : Theme.gamer-key-top;
+    }
+    if root.preset-icon: Image {
+        x: max(6px, (parent.width - label.preferred-width - 18px) / 2);
+        y: (parent.height - 12px) / 2;
+        width: 12px; height: 12px;
+        source: @image-url("preset-delete.svg");
+        colorize: root.enabled ? Theme.preset-danger-text : Theme.quiet;
+    }
+    label := Text {
+        x: root.preset-icon ? 18px : 0px;
+        width: parent.width - self.x;
+        height: parent.height;
+        text: root.text;
+        font-family: Theme.family;
+        font-size: root.compact ? 11px : 13px;
+        font-weight: 600;
+        color: root.preset ? (!root.enabled ? Theme.quiet
+            : root.preset-save ? Theme.preset-save-text
+            : root.preset-danger || root.preset-reset ? Theme.preset-danger-text : Theme.text)
+            : !root.enabled ? Theme.quiet.with-alpha(0.62)
+            : root.edge-solid ? Theme.text
+            : root.primary ? Theme.primary-text : Theme.text;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    if root.t-focus && !root.edge-solid && !root.preset: Rectangle {
+        x: 0px; y: 0px;
+        width: parent.width; height: parent.height;
+        border-width: 2px;
+        border-color: Theme.cut ? Theme.secondary : Theme.accent;
+        border-radius: root.border-radius;
+    }
+    keys := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if event.text == " " || event.text == Key.Return { root.clicked(); return accept; }
+            return reject;
+        }
+    }
+    action := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { keys.focus(); root.clicked(); }
+    }
+}
+
+export component StudioCheck inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled: true;
+    in-out property <bool> checked: false;
+    in property <bool> preset-field: false;
+    callback toggled(bool);
+
+    height: 28px;
+    min-width: 40px + label.preferred-width + 8px;
+    forward-focus: keys;
+    accessible-role: checkbox;
+    accessible-label: root.text;
+    accessible-checked: root.checked;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.toggled(!root.checked); } }
+
+    tick := Rectangle {
+        x: 0px;
+        y: (parent.height - self.height) / 2;
+        width: 34px;
+        height: 20px;
+        border-radius: Theme.cut ? 0px : 10px;
+        border-width: 1px;
+        border-color: Theme.cut && !Theme.gamer ? transparent : edge;
+        background: Theme.cut && !Theme.gamer ? transparent
+            : root.preset-field && Theme.gamer ? @linear-gradient(180deg, root.checked ? Theme.gamer-key-top : Theme.panel, Theme.gamer-key-pressed)
+            : track;
+        property <color> edge: root.preset-field ? (root.checked ? Theme.preset-focus : Theme.preset-edge)
+            : !root.enabled ? Theme.line
+            : root.checked || keys.has-focus ? Theme.accent : Theme.quiet;
+        property <color> track: root.preset-field ? (root.checked && !Theme.cut ? Theme.text : Theme.preset-recess)
+            : !root.enabled ? Theme.panel
+            : root.checked ? Theme.accent : Theme.panel;
+        animate background { duration: 120ms; }
+        if Theme.cut && !Theme.gamer: Image {
+            width: 34px; height: 20px;
+            source: @image-url("switch-track.svg");
+            colorize: tick.track;
+        }
+        if Theme.cut && !Theme.gamer: Image {
+            width: 34px; height: 20px;
+            source: @image-url("switch-edge.svg");
+            colorize: tick.edge;
+        }
+        Rectangle {
+            x: root.checked ? 17px : 3px;
+            y: 3px;
+            width: 14px; height: 14px;
+            border-radius: Theme.cut ? 1px : 7px;
+            background: root.preset-field ? (root.checked && !Theme.cut ? Theme.panel : Theme.text)
+                : !root.enabled ? Theme.quiet : root.checked ? Theme.bg : Theme.text;
+            animate x { duration: 150ms; }
+        }
+    }
+    label := Text {
+        x: 42px;
+        width: parent.width - self.x;
+        height: parent.height;
+        text: root.text;
+        font-family: Theme.family;
+        font-size: 13px;
+        color: root.enabled ? Theme.text : Theme.quiet;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    if keys.has-focus: Rectangle {
+        x: -4px; y: 2px;
+        width: parent.width + 8px; height: parent.height - 4px;
+        border-width: 1px; border-color: root.preset-field ? Theme.text : Theme.accent.with-alpha(0.7);
+        border-radius: Theme.cut ? 1px : 9px;
+    }
+    keys := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if event.text == " " || event.text == Key.Return {
+                root.toggled(!root.checked);
+                return accept;
+            }
+            return reject;
+        }
+    }
+    action := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            keys.focus();
+            root.toggled(!root.checked);
+        }
+    }
+}
+
+export component StudioInput inherits Rectangle {
+    in property <string> placeholder;
+    in property <bool> enabled: true;
+    in-out property <string> text;
+    in property <bool> preset-field: false;
+    callback edited(string);
+    accessible-role: text-input;
+    accessible-label: root.placeholder;
+    accessible-enabled: root.enabled;
+
+    min-height: 32px;
+    vertical-stretch: 0;
+    border-radius: Theme.cut ? (Theme.gamer ? 2px : 0px) : root.preset-field ? 8px : 12px;
+    border-width: 1px;
+    border-color: root.preset-field ? (field.has-focus ? Theme.preset-focus : hover.has-hover ? Theme.quiet : Theme.preset-edge)
+        : !root.enabled ? Theme.line.with-alpha(0.45)
+        : field.has-focus ? Theme.accent : Theme.line;
+    background: root.preset-field ? Theme.preset-field-bg
+        : root.enabled ? Theme.panel : Theme.panel.with-alpha(0.5);
+
+    hover := TouchArea {
+        enabled: root.preset-field && root.enabled;
+        mouse-cursor: MouseCursor.text;
+    }
+
+    if root.text == "": Text {
+        x: 10px;
+        width: parent.width - 20px;
+        height: parent.height;
+        text: root.placeholder;
+        font-family: root.preset-field ? Theme.mono : Theme.family;
+        font-size: 13px;
+        color: Theme.quiet.with-alpha(root.enabled || root.preset-field ? 1 : 0.6);
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    field := TextInput {
+        x: 10px;
+        y: 0px;
+        width: parent.width - 20px;
+        height: parent.height;
+        text <=> root.text;
+        enabled: root.enabled;
+        single-line: true;
+        font-family: root.preset-field ? Theme.mono : Theme.family;
+        vertical-alignment: root.preset-field ? center : top;
+        font-size: 13px;
+        color: Theme.text;
+        edited => { root.edited(field.text); }
+    }
+}
+

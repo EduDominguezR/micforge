@@ -1,0 +1,163 @@
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
+mod audio;
+#[cfg(windows)]
+mod cable;
+mod config;
+mod diagnostics;
+mod dsp;
+mod presets;
+mod ui;
+
+slint::include_modules!();
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    #[cfg(windows)]
+    if args.first().is_some_and(|arg| arg == "--cable-helper") {
+        let result = match args.as_slice() {
+            [_, action] => action
+                .to_str()
+                .ok_or_else(|| "Acción no válida.".to_string())
+                .and_then(cable::cable_helper),
+            _ => Err("El auxiliar solo acepta install o uninstall.".into()),
+        };
+        match result {
+            Ok(code) => std::process::exit(code as i32),
+            Err(error) => {
+                diagnostics::alert(&error);
+                std::process::exit(1);
+            }
+        }
+    }
+    #[cfg(windows)]
+    if args.iter().any(|arg| arg == "--selftest-cable") {
+        diagnostics::attach_console();
+        std::process::exit(if cable::selftest() { 0 } else { 1 });
+    }
+    let result = (|| {
+        #[cfg(windows)]
+        let _instance = {
+            let mut acquired = diagnostics::Instance::acquire()?;
+            if acquired.is_none() {
+                match ui::native::notify_first_instance() {
+                    ui::native::FirstInstance::Restored => return Ok(()),
+                    ui::native::FirstInstance::Terminated => {
+                        for _ in 0..15 {
+                            std::thread::sleep(std::time::Duration::from_millis(100));
+                            acquired = diagnostics::Instance::acquire()?;
+                            if acquired.is_some() {
+                                break;
+                            }
+                        }
+                        if acquired.is_none() {
+                            diagnostics::alert(
+                                "No se pudo liberar la instancia anterior de MicForge.",
+                            );
+                            return Ok(());
+                        }
+                    }
+                    ui::native::FirstInstance::AlreadyRunning => {
+                        diagnostics::alert("MicForge ya está abierto en esta sesión.");
+                        return Ok(());
+                    }
+                }
+            }
+            acquired
+        };
+        let path = config::settings_path()?;
+        let logs = path
+            .parent()
+            .unwrap_or(std::path::Path::new("."))
+            .join("logs");
+        std::fs::create_dir_all(&logs)?;
+        diagnostics::install_panic_hook(logs.join("crash.log"));
+        #[cfg(windows)]
+        if args.iter().any(|arg| arg == "--post-reboot") {
+            diagnostics::log(
+                &path,
+                "Recuperación tras reinicio: reenumerate dispositivos",
+            );
+            let ready = cable::post_reboot_recovery();
+            diagnostics::log(
+                &path,
+                if ready {
+                    "CABLE detectado tras reinicio"
+                } else {
+                    "CABLE sigue sin aparecer tras reinicio"
+                },
+            );
+        }
+        ui::run(path, launch_minimized(args.iter().cloned()))
+    })();
+    #[cfg(windows)]
+    if let Err(error) = &result {
+        diagnostics::alert(&format!("No se pudo iniciar MicForge. {error}"));
+    }
+    result
+}
+
+fn launch_minimized(args: impl IntoIterator<Item = std::ffi::OsString>) -> bool {
+    args.into_iter().any(|arg| arg == "--minimized")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_minimized_as_an_exact_flag() {
+        assert!(launch_minimized(
+            ["--another", "--minimized"].map(Into::into)
+        ));
+        assert!(!launch_minimized(
+            ["--minimized=no", "minimized"].map(Into::into)
+        ));
+    }
+
+    /// Benchmark sintético: N segundos por la cadena DSP completa, sin mic/cable.
+    /// Ejecutar: cargo test --release -- --ignored --nocapture dsp_throughput_benchmark
+    #[test]
+    #[ignore = "benchmark de throughput; ejecutar explicitamente"]
+    fn dsp_throughput_benchmark() {
+        use std::time::Instant;
+        let settings = crate::config::Dsp::default();
+        assert!(
+            settings.enabled.iter().all(|v| *v),
+            "bench requiere todas las etapas"
+        );
+        assert!(
+            settings.denoise_strength > 0.0,
+            "bench requiere supresion activa"
+        );
+        let params = std::sync::Arc::new(crate::dsp::Parameters::new(&settings));
+        let mut processor = crate::dsp::Processor::new(settings);
+        let seconds = 10usize;
+        let frames = seconds * 100; // 10 ms a 48 kHz = 480 muestras
+        let mut times = Vec::with_capacity(frames);
+        let mut phase = 0.0f32;
+        for frame in 0..frames {
+            let start = Instant::now();
+            for _ in 0..480 {
+                phase += 0.017;
+                let x = 0.18 * phase.sin() + 0.01 * (phase * 7.3).sin();
+                processor.push(x, &params, |_| {});
+            }
+            if frame >= 20 {
+                times.push(start.elapsed().as_secs_f64() * 1_000_000.0);
+            }
+        }
+        times.sort_by(f64::total_cmp);
+        let mean = times.iter().sum::<f64>() / times.len() as f64;
+        let p99 = times[(times.len() as f64 * 0.99) as usize];
+        let max = *times.last().unwrap();
+        println!(
+            "DSP_BENCH frames={} mean_us={:.1} p99_us={:.1} max_us={:.1} budget_pct_p99={:.1}",
+            times.len(),
+            mean,
+            p99,
+            max,
+            p99 / 10_000.0 * 100.0
+        );
+    }
+}

@@ -1,0 +1,229 @@
+import { Theme } from "theme.slint";
+import { TestState } from "teststate.slint";
+import { StudioSlider } from "slider.slint";
+
+export component VFader inherits StudioSlider { mode: 1; min-height: 98px; min-width: 30px; }
+export component Knob inherits StudioSlider { mode: 2; min-height: Theme.anime ? 58px : 82px; min-width: 74px; }
+export component SegMeter inherits Rectangle {
+    in property <float> level;
+    min-height: 24px;
+    background: Theme.bg; border-color: Theme.line; border-width: 1px;
+    property <int> lit: round(clamp(root.level, 0, 1) * 24);
+    HorizontalLayout {
+        padding: 4px;
+        spacing: 3px;
+        for index in 24: Rectangle {
+            background: index < root.lit
+                ? (index < 15 ? Theme.secondary : index < 21 ? Theme.cut-accent-ink : Theme.danger)
+                : Theme.panel.mix(Theme.line, 0.5);
+            border-radius: 1px;
+        }
+    }
+    HorizontalLayout {
+        y: parent.height - 12px;
+        padding-left: 4px; padding-right: 4px;
+        for caption in ["-60", "-24", "-12", "0"]: Text {
+            horizontal-stretch: 1;
+            text: caption;
+            font-family: "MicForge Terminal";
+            font-size: 9px;
+            color: Theme.quiet;
+            horizontal-alignment: caption == "0" ? right : caption == "-60" ? left : center;
+        }
+    }
+}
+
+export component CutPanel inherits Rectangle {
+    in property <bool> preset-frame: false;
+    property <bool> preset-cut: root.preset-frame && Theme.preset-cyber;
+    border-width: root.preset-frame ? 1px : 0px;
+    border-color: root.preset-cut ? Theme.cut-accent-ink : Theme.preset-edge;
+    if !root.preset-frame: Image {
+        width: parent.width; height: parent.height;
+        source: Theme.anime ? @image-url("../../assets/cyberpunk/edge-panel.png", nine-slice(15)) :
+            @image-url("../../assets/cyberpunk/cut-panel.png", nine-slice(15));
+        image-fit: fill;
+    }
+    for corner in (root.preset-cut ? 2 : 0): Rectangle {
+        width: 8px; height: 8px;
+        x: corner == 0 ? 0px : parent.width - self.width;
+        y: corner == 0 ? 0px : parent.height - self.height;
+        background: Theme.preset-surface;
+        Image {
+            source: @image-url("../../assets/cyberpunk/edge-solid.png");
+            width: 8px; height: 8px;
+            image-fit: fill;
+            source-clip-x: corner * 8; source-clip-y: corner * 8;
+            source-clip-width: 8; source-clip-height: 8;
+            colorize: Theme.cut-accent-ink;
+        }
+        Image {
+            x: corner == 0 ? 1px : 0px;
+            y: corner == 0 ? 1px : 0px;
+            source: @image-url("../../assets/cyberpunk/edge-solid.png");
+            width: 7px; height: 7px;
+            image-fit: fill;
+            source-clip-x: corner == 0 ? 0 : 9; source-clip-y: corner == 0 ? 0 : 9;
+            source-clip-width: 7; source-clip-height: 7;
+            colorize: Theme.preset-surface;
+        }
+    }
+    // Marco industrial de 1 px con chaflán solo en Cyberpunk (no Gamer).
+    Path {
+        visible: !root.preset-frame && Theme.cut && !Theme.gamer;
+        width: 100%; height: 100%;
+        viewbox-width: 100; viewbox-height: 100;
+        fill: transparent;
+        stroke: Theme.line;
+        stroke-width: 1px;
+        MoveTo { x: 6; y: 0.5; }
+        LineTo { x: 100; y: 0.5; }
+        LineTo { x: 100; y: 94; }
+        LineTo { x: 94; y: 99.5; }
+        LineTo { x: 0.5; y: 99.5; }
+        LineTo { x: 0.5; y: 6; }
+        Close {}
+    }
+    @children
+}
+export component CutButton inherits Rectangle {
+    in property <string> text;
+    in property <string> name: root.text;
+    in property <color> tint: Theme.accent;
+    in property <bool> solid;
+    in property <bool> hazard;
+    in property <bool> hazard-muted;
+    in property <bool> skew;
+    in property <bool> enabled: true;
+    in property <bool> preset-save: false;
+    in property <int> test-state: TestState.button-state;
+    property <bool> t-hover: pointer.has-hover || root.test-state == 0;
+    property <bool> t-pressed: pointer.pressed || root.test-state == 1;
+    property <bool> t-focus: action.has-focus || root.test-state == 2;
+    property <bool> t-disabled: !root.enabled || root.test-state == 3;
+    property <bool> edge-solid: !root.preset-save && Theme.anime && root.solid && !root.t-disabled;
+    property <color> face: root.tint;
+    callback clicked();
+    min-height: Theme.anime ? 28px : 36px;
+    preferred-height: Theme.anime ? 32px : 42px;
+    vertical-stretch: 0;
+    min-width: caption.preferred-width + (root.preset-save ? 42px : 34px);
+    forward-focus: action;
+    accessible-role: button;
+    accessible-label: root.name;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+    Image {
+        visible: !root.preset-save && !root.hazard && !root.edge-solid;
+        width: parent.width; height: parent.height;
+        source: root.skew ? @image-url("../../assets/cyberpunk/skew.png", nine-slice(13)) : @image-url("../../assets/cyberpunk/cut-button.png", nine-slice(15));
+        colorize: root.t-disabled ? Theme.line.with-alpha(0.35)
+            : root.solid ? root.tint : root.tint.with-alpha(root.t-hover ? 0.3 : root.t-pressed ? 0.42 : 0.18);
+        image-fit: fill;
+    }
+    Path {
+        visible: !root.preset-save && !root.hazard && !root.edge-solid;
+        width: 100%; height: 100%;
+        viewbox-width: 100; viewbox-height: 100;
+        fill: root.t-disabled ? Theme.panel.with-alpha(0.4)
+            : root.solid ? root.tint : root.tint.with-alpha(root.t-hover ? 0.22 : root.t-pressed ? 0.38 : 0.15);
+        stroke: root.t-disabled ? Theme.line.with-alpha(0.45) : root.tint;
+        stroke-width: 1.25px;
+        MoveTo { x: 7; y: 0.6; }
+        LineTo { x: 100; y: 0.6; }
+        LineTo { x: 100; y: 93; }
+        LineTo { x: 93; y: 99.4; }
+        LineTo { x: 0.6; y: 99.4; }
+        LineTo { x: 0.6; y: 7; }
+        Close {}
+    }
+    if root.edge-solid: Image {
+        width: 100%; height: 100%;
+        source: @image-url("../../assets/cyberpunk/edge-solid.png", nine-slice(7));
+        image-fit: fill;
+        colorize: root.face;
+    }
+    if root.preset-save: Image {
+        width: 100%; height: 100%;
+        source: @image-url("../../assets/cyberpunk/edge-solid.png", nine-slice(7));
+        image-fit: fill;
+        colorize: root.t-focus ? Theme.text : root.t-disabled ? Theme.preset-edge : Theme.cut-accent-ink;
+    }
+    if root.preset-save: Image {
+        x: 2px; y: 2px; width: parent.width - 4px; height: parent.height - 4px;
+        source: @image-url("../../assets/cyberpunk/edge-solid.png", nine-slice(7));
+        image-fit: fill;
+        colorize: root.t-disabled ? Theme.preset-surface : Theme.preset-save-bg;
+    }
+    if root.hazard: Rectangle {
+        width: 100%; height: 100%;
+        clip: true;
+        border-width: 1px;
+        border-color: root.t-disabled ? Theme.quiet : root.hazard-muted ? Theme.danger : root.tint;
+        background: root.hazard-muted ? Theme.flatline-muted-bg : Theme.bg;
+        if root.hazard-muted: Image {
+            x: 1px; y: 1px;
+            width: parent.width - 2px; height: parent.height - 2px;
+            horizontal-tiling: repeat; vertical-tiling: repeat;
+            source: @image-url("../../assets/cyberpunk/alert-tile.png");
+            colorize: Theme.danger;
+        }
+        if root.hazard-muted: Rectangle {
+            width: min(parent.width - 8px, caption.preferred-width + 20px);
+            height: min(parent.height - 4px, 24px);
+            background: Theme.flatline-muted-bg;
+        }
+    }
+    Rectangle {
+        visible: root.edge-solid;
+        width: min(parent.width - 8px, caption.preferred-width + 12px);
+        height: 20px;
+        background: Theme.bg.mix(root.face, root.t-pressed ? 0.80 : root.t-hover ? 0.90 : 1);
+    }
+    if root.preset-save: Image {
+        x: max(8px, (parent.width - caption.preferred-width - 18px) / 2);
+        y: (parent.height - 12px) / 2;
+        width: 12px; height: 12px; source: @image-url("preset-save.svg");
+        colorize: root.t-disabled ? Theme.quiet : Theme.preset-save-text;
+    }
+    caption := Text {
+        x: root.preset-save ? 18px : 0px;
+        width: parent.width - self.x; height: parent.height;
+        text: root.text; font-family: Theme.display; font-size: 14px; font-weight: 700;
+        horizontal-alignment: center; vertical-alignment: center;
+        color: root.t-disabled ? Theme.quiet
+            : root.preset-save ? Theme.preset-save-text
+            : root.hazard ? Theme.text
+            : root.edge-solid ? Theme.text
+            : root.solid ? (Theme.accent-bright ? #100917 : #ffffff)
+            : (Theme.accent-bright ? root.tint : #ffffff);
+        accessible-role: none;
+    }
+    action := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if event.text == " " || event.text == Key.Return { root.clicked(); return accept; }
+            return reject;
+        }
+    }
+    pointer := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { action.focus(); root.clicked(); }
+    }
+    if root.t-focus && !root.preset-save: Rectangle { border-width: 2px; border-color: root.hazard ? Theme.text : Theme.secondary; }
+}
+export component SkewButton inherits CutButton { skew: true; }
+
+export component Tech inherits Text {
+    font-family: "MicForge Terminal"; font-size: 13px; color: Theme.cyber-secondary-text;
+    vertical-alignment: center;
+}
+export component Display inherits Text {
+    font-family: Theme.display; font-size: 18px; font-weight: 700;
+    color: Theme.cyber-accent-text; vertical-alignment: center;
+}
+export component Kana inherits Text {
+    color: Theme.cyber-accent-text; font-family: "MicForge Kana"; font-size: 14px; font-weight: 700;
+    vertical-alignment: center;
+}

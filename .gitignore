@@ -1,0 +1,9 @@
+/target/
+/config.toml
+/dist/*.exe
+/dist/**/*.exe
+
+*.ppm
+medicion-*.csv
+Capturas/*.ppm
+

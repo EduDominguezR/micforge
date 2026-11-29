@@ -1,0 +1,47 @@
+TOOLCHAIN: GNU 1.100.0, Slint 1.13.1 software renderer. Backup: C:\MicForge-backup-ronda2-20261124-1801. Sin .git: no hay commits.
+
+FASE A — verificado por captura headless con estado forzado: `captures_button_states_headless` escribe cyber-yellow-state-{-1..3}-{960x620,1093x614}.ppm/.png en Capturas (10 PNG). Las propiedades `TestState.button-state` (teststate.slint) fuerzan reposo/hover/pressed/focus/disabled en CutButton y StudioButton; se comprobó visualmente reposo, hover y disabled: el botón se distingue del fondo y el deshabilitado cambia relleno/borde. NO verificado con ratón real ni en Windows real; tampoco se capturaron individualmente StudioSelect/CutSelect, StudioCheck, StudioPill, TEST CYBER, "Medir RAM" y botones de gestión: el global fuerza todos a la vez. Amarillo #fcee0a intacto. Contraste previo en tools/contrast2.py: amarillo reposo 10,80:1, hover 8,53:1, pulsado 4,99:1, borde/panel 15,58:1; foco cian 13,37:1; rojo/azul con texto blanco.
+
+FASE B — B1: verificado por test `theme_change_after_three_failed_retries_is_not_applied`: con el RefCell ocupado >3 reintentos la UI no muestra el tema no aplicado. El mensaje en log NO se pudo verificar: al agotar reintentos con el RefCell todavía ocupado no se puede leer la ruta. B2: verificado por test — se quitó un `Timer::single_shot` del encadenado; queda `picked` -> `invoke_dropdown_picked` -> `queue_theme` -> Timer único. Estrés 300 clics sin crash.log. B3: NO verificado, siguen 5/9 owners con clic real; no se integró ElementHandle por falta de debug info estable en release. B4: NO verificado, foco al volver de Avanzado/gestión. B5: NO verificado, las capturas headless de Avanzado siguen sin overlay; no se hicieron capturas reales de las 3 variantes. B6: verificado con grep: `select.slint` no declara `selected`; el único `callback selected(int)` que queda es StudioPill (controls.slint:198), usado en su TouchArea.
+
+FASE C — NO implementada: no se añadió --selftest-latency ni instrumentación en src/audio. Sin CABLE Input no hay medición posible; src/dsp intacto. Queda el procedimiento y la plantilla en docs/manual-windows-checklist.md.
+
+FASE D — Cargo.toml: release=s, tiny=z, small=opt-level 2 con lto=false (distinto propósito: compilación intermedia más rápida; EXE mayor). config.toml línea 14 reescrita en UTF-8 y verificada por codepoints (0xc3 0xa1). Se siguen PB y WS medio; sin EmptyWorkingSet. Documentación revisada con grep: no quedan referencias a DejaVu, installer ni ZIP de VB-CABLE.
+
+PRUEBAS: fmt --check, clippy -D warnings, 39 tests + 2 de fuentes + 1 benchmark ignorado, todos en verde. Estrés 300 clics: viva, sin crash.log. Disco: target/debug y PDB eliminados; espacio libre pasó de 0 MB a ~5,9 GB.
+
+CPU y RAM (60 muestras, release, Cyberpunk Night City): WS normal 26660045 B, PB normal 10834739 B, WS minimizada 26618675 B, PB minimizada 10710221 B, CPU reposo 0,0 %, CPU minimizada 0,1 %, arranque 699 ms.
+
+EXE: release 7595008 B SHA-256 01454eac2e59e141b1236900ffec34469754212951a7082cdbd4a3f9c5398589; small 14829568 B SHA-256 ee6f85a62ac99f6368ada91a913e614657613a7401670462c29e96031921cad0; tiny 6780928 B SHA-256 12d5a2015ce71a82b9c7b175dbb988be9e70d2b97bcb0daa082f43b253831798.
+
+NO VERIFICADO y por qué: clic real en 4 owners de dispositivos (sin ElementHandle estable), estados de botón con ratón real y capturas reales de Avanzado (el setter headless no propaga el overlay), retorno de foco, latencia y CPU con audio (sin CABLE), UAC y escenarios del instalador (sesión no elevada), underruns.
+
+PULIDO VISUAL (sobre el release de la ronda 2)
+
+Aura: el fondo y la cuadrícula separan el medidor sin perder el tono del panel; el relleno del EQ distingue la curva, y el chevrón señala los tres selectores de cabecera.
+Cyberpunk: los tramos distinguen señal, margen y saturación; las diagonales identifican FLATLINE y los marcos señalan el mute. Edgerunners usa un solo tile CRT en el HUD. El texto cian tiene fondo oscuro local: sobre magenta directo no alcanza el contraste de texto normal.
+Gamer: la tapa de MIC KILL se mueve sin desplazar su zona de clic. AFTERBURNER separa los tres rangos y el fondo responde a ocho escalones, sin bucle de animación.
+Configuración: el desplazamiento del knob distingue encendido y apagado sin depender solo del color. El tirador horizontal se estrecha sin reducir el área interactiva.
+
+Efecto                                | Delta WS (KB) | CPU | Reversión
+Medidor Aura y cuadrícula              | No medido    | N/D | No
+Relleno EQ                             | No medido    | N/D | No
+Chevrón y hover de cabecera            | No medido    | N/D | No
+Segmentos Cyberpunk                    | No medido    | N/D | No
+FLATLINE y marcos de mute              | No medido    | N/D | No
+Botones Edgerunners                    | No medido    | N/D | No
+CRT Edgerunners                        | No medido    | N/D | No
+Tapa MIC KILL                          | No medido    | N/D | No
+Segmentos AFTERBURNER                  | No medido    | N/D | No
+Fondo reactivo Gamer                   | No medido    | N/D | No
+Toggle                                 | No medido    | N/D | No
+Tirador horizontal                     | No medido    | N/D | No
+Total                                 | No medido    | N/D | Pendiente del presupuesto
+
+Windows bloqueó el ejecutable de referencia al lanzarlo por una detección de seguridad. No se desactivó ni se eludió la protección. Los 25,37 MB facilitados son una referencia histórica, no una medición comparable de esta ronda. Los límites de +150 KB por efecto y +300 KB en total, y el estrés SendInput, quedan NO VERIFICADOS.
+No se modificaron audio, DSP, cable, colas, callbacks ni perfiles de Cargo en el proyecto durante el pulido.
+Contraste calculado para los colores del botón Edgerunners: cian/magenta directo 2,28:1; cian/fondo local de Edgerunners 12,07:1; cian/fondo local pulsado 9,54:1. No equivale a una auditoría visual de todos los estados.
+Verificación del árbol final: fmt --check, clippy --all-targets -- -D warnings, cargo test (41 pasaron; un benchmark ignorado) y cargo build --release --locked pasaron desde una copia idéntica del código en una ruta sin espacios (windres GNU no compiló el icono desde OneDrive). El primer cargo test se relanzó tras liberar caché incremental de compilación.
+El test renders_compact_hud_at_target_sizes produjo 14 capturas headless en Capturas/pulido-visual (960×620 y 1093×614). Path no dibuja en el renderer software de Slint 1.13.1 (draw_path vacío). El chevrón, AFTERBURNER y la pista Cyber pasan a SVG; los chaflanes, a PNG con nueve cortes. Las capturas headless no acreditan ratón de Windows, escalado DPI ni consumo del release.
+Release actual: dist/MicForge.exe, 8.026.624 B, SHA-256 A10D20F4BFFE8718A7758232070FBB1E36B202F915D699EAD95E3795BB5855D4. Se abrió en Windows real; 30 muestras cada 500 ms tras 4 s de arranque, configuración nueva y sin audio: WS medio 25.042.534 B, CPU 0,507 % de un núcleo en reposo. Es una medición absoluta del release final, no un delta comparable ni un desglose por efecto.
+Para validar el presupuesto, repetir la misma sesión sin audio con un release base que Windows permita ejecutar y con el release modificado, a igual tamaño, tema y estado de ventana. Medir el WS medio y CPU en el mismo intervalo; aislar cada efecto contra la base antes de decidir reversiones.

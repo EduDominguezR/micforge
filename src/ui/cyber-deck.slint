@@ -1,0 +1,169 @@
+import { PresetBar, PresetSlot } from "preset-bar.slint";
+import { DropdownOwner } from "dropdown.slint";
+import { Theme } from "theme.slint";
+import { CutPanel, CutButton, VFader, Knob, SegMeter, Tech, Display, Kana } from "cyber-controls.slint";
+
+export component CyberDeck inherits Rectangle {
+    in property <length> window-height;
+    in property <bool> running;
+    in property <bool> muted;
+    in property <bool> warning;
+    in property <bool> glitch;
+    in property <bool> cursor-on;
+    in property <string> latency;
+    in property <string> feedback;
+    in property <string> input-text;
+    in property <float> signal;
+    in property <float> gain;
+    in property <float> gate;
+    in property <[float]> bands;
+    in property <[string]> frequencies;
+    in property <image> curve;
+    in property <image> scope;
+    in property <PresetSlot> eq-preset;
+    in property <PresetSlot> mic-preset;
+    callback select-preset(int, int);
+    callback manage-preset(int);
+    callback toggle-mute();
+    callback change-gain(float);
+    callback change-gate(float);
+    callback change-band(int, float);
+    min-height: root.width >= 900px ? 470px : 430px;
+    background: Theme.anime ? @linear-gradient(150deg, #1a0b2e, #2a0f45) : Theme.bg;
+    if !Theme.anime: Image {
+        width: parent.width; height: parent.height;
+        source: @image-url("../../assets/cyberpunk/grid.png");
+        horizontal-tiling: repeat; vertical-tiling: repeat;
+    }
+    VerticalLayout {
+        padding: 6px; spacing: Theme.anime ? 5px : 8px;
+        Rectangle {
+            height: 33px; background: Theme.panel; border-color: Theme.line; border-width: 1px;
+            Rectangle { x: 0px; width: 3px; background: Theme.secondary; }
+            HorizontalLayout {
+                padding-left: 13px; padding-right: 10px; spacing: 8px;
+                Tech {
+                    text: root.feedback != "" ? root.feedback :
+                        (Theme.anime ? "> THEME OVERRIDE: EDGERUNNERS" : "> SYSTEM READY // AWAITING NEURAL INPUT");
+                    overflow: elide;
+                }
+                if Theme.anime && root.feedback == "": Kana { text: "サンデビスタン"; color: Theme.secondary; }
+                if Theme.anime && root.feedback == "": Rectangle { width: 5px; height: 12px; background: root.cursor-on ? Theme.accent : transparent; }
+                Rectangle { horizontal-stretch: 1; }
+                Tech { text: (root.latency == "" ? "—" : root.latency) + " // 48 kHz"; color: Theme.quiet; }
+            }
+        }
+        HorizontalLayout {
+            spacing: 12px;
+            CutPanel {
+                horizontal-stretch: 6; min-width: 355px;
+                VerticalLayout {
+                    padding: 14px; spacing: 9px;
+                    HorizontalLayout {
+                        spacing: 6px;
+                        if Theme.anime: Kana { text: "イコライザー"; }
+                        Display { text: Theme.anime ? "// NEURAL EQ" : "NEURAL EQUALIZER // 5-BAND"; }
+                        Rectangle { horizontal-stretch: 1; }
+                        Tech { text: root.running ? "DSP ACTIVO" : "DSP EN ESPERA"; }
+                    }
+                PresetBar {
+                    window-height: root.window-height; preset: root.eq-preset; name: "Preset de ecualizador"; owner: DropdownOwner.eq-preset;
+                    manage => { root.manage-preset(0); }
+                }
+                    Rectangle {
+                        min-height: root.width >= 900px ? 150px : 132px; background: #090910;
+                        border-width: 1px; border-color: Theme.secondary.with-alpha(0.45);
+                        Image { width: parent.width; height: parent.height; source: @image-url("../../assets/cyberpunk/grid.png"); horizontal-tiling: repeat; vertical-tiling: repeat; }
+                        for tick in 26: Rectangle {
+                            x: parent.width * tick / 26; width: parent.width / 51;
+                            height: 1px; y: parent.height / 2;
+                            background: Theme.quiet.with-alpha(0.28);
+                        }
+                        Image { width: parent.width; height: parent.height; source: root.curve; image-fit: fill; colorize: Theme.accent; }
+                        if root.running || root.warning: Image { width: parent.width; height: parent.height; source: root.scope; image-fit: fill; opacity: 0.61; }
+                        Tech { x: 8px; y: 5px; text: "RESPUESTA DE FRECUENCIA"; color: Theme.cyber-accent-text; }
+                        Tech { x: 8px; y: parent.height - 20px; text: "SANDEVISTAN // 3 TRAZAS"; }
+                        if root.warning: Rectangle {
+                            y: 29px; height: 35px; background: #310717;
+                            Image { width: parent.width; height: parent.height; source: @image-url("../../assets/cyberpunk/alert-tile.png"); horizontal-tiling: repeat; vertical-tiling: repeat; }
+                            if root.glitch: Display { x: -3px; text: "CYBERPSYCHOSIS DETECTED"; horizontal-alignment: center; color: Theme.secondary; }
+                            if root.glitch: Display { x: 3px; text: "CYBERPSYCHOSIS DETECTED"; horizontal-alignment: center; color: Theme.danger; }
+                            Display { text: "CYBERPSYCHOSIS DETECTED"; horizontal-alignment: center; color: Theme.text; }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 7px;
+                        for value[index] in root.bands: Rectangle {
+                            background: Theme.bg.mix(Theme.panel, 0.65);
+                            border-width: 1px; border-color: Theme.line;
+                            VerticalLayout {
+                                padding: 5px; spacing: 2px;
+                                Tech { text: (value > 0 ? "+" : "") + round(value * 10) / 10 + " dB"; color: Theme.cyber-accent-text; horizontal-alignment: center; }
+                                VFader {
+                                    name: "Banda " + root.frequencies[index]; minimum: -12; maximum: 12; step: 0.5; value: value;
+                                    changed(next) => { root.change-band(index, next); }
+                                }
+                                if Theme.anime: Kana { text: ["ベース", "ロー", "ミッド", "高音", "トレブル"][index]; horizontal-alignment: center; }
+                                Tech { text: ["BASS", "LOW", "MID", "PRES", "HIGH"][index]; color: Theme.quiet; horizontal-alignment: center; }
+                                Tech { text: root.frequencies[index]; horizontal-alignment: center; }
+                            }
+                        }
+                    }
+                }
+            }
+            CutPanel {
+                horizontal-stretch: 4; min-width: 300px;
+                VerticalLayout {
+                    padding: 8px; spacing: Theme.anime ? 3px : 8px;
+                    HorizontalLayout {
+                        spacing: 5px;
+                        if Theme.anime: Kana { text: "マイク入力"; }
+                        Display { text: Theme.anime ? "// COMMS MIC" : "COMMS // MIC PREAMP"; }
+                    }
+                PresetBar {
+                    window-height: root.window-height; preset: root.mic-preset; name: "Preset de micrófono"; owner: DropdownOwner.mic-preset;
+                    manage => { root.manage-preset(1); }
+                }
+                    HorizontalLayout {
+                        spacing: 7px;
+                        if Theme.anime: Kana { text: "信号レベル"; color: Theme.quiet; }
+                        Tech { text: Theme.anime ? "// SIGNAL" : "INPUT SIGNAL // dBFS"; color: Theme.quiet; }
+                        Rectangle { horizontal-stretch: 1; }
+                        Tech { text: root.input-text; color: Theme.cyber-accent-text; }
+                    }
+                    SegMeter { level: root.signal; }
+                    HorizontalLayout {
+                        spacing: 10px;
+                        VerticalLayout {
+                            alignment: start; spacing: 3px;
+                            Knob { height: Theme.anime ? 58px : 78px; name: "Ganancia"; value: root.gain; changed(value) => { root.change-gain(value); } }
+                            if Theme.anime: Kana { text: "ゲイン"; horizontal-alignment: center; }
+                            Display { text: "OVERCLOCK"; horizontal-alignment: center; }
+                            Tech { text: "+" + round(root.gain * 10) / 10 + " dB"; horizontal-alignment: center; }
+                        }
+                        VerticalLayout {
+                            alignment: start; spacing: 3px;
+                            Knob { height: Theme.anime ? 58px : 78px; name: "Umbral de la compuerta"; minimum: -85; maximum: -5; step: 1; value: root.gate; changed(value) => { root.change-gate(value); } }
+                            if Theme.anime: Kana { text: "ゲート"; horizontal-alignment: center; }
+                            Display { text: "FIREWALL"; horizontal-alignment: center; }
+                            Tech { text: root.gate + " dB"; horizontal-alignment: center; }
+                        }
+                    }
+                    Rectangle {
+                        height: Theme.anime ? 30px : 42px;
+                        vertical-stretch: 0;
+                        CutButton {
+                            width: 100%; height: 100%;
+                            tint: root.muted ? Theme.danger : Theme.cut-accent-ink;
+                            hazard: true;
+                            hazard-muted: root.muted;
+                            text: root.muted ? "● FLATLINE // SILENCIADO" : (root.running ? "● FLATLINE // MIC LIVE" : "○ FLATLINE // EN ESPERA");
+                            name: root.muted ? "Reactivar micrófono" : "Silenciar micrófono";
+                            clicked => { root.toggle-mute(); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

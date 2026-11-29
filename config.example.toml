@@ -1,0 +1,51 @@
+# theme: 0 Minimalist, 1 Cyberpunk, 2 Gamer
+# variant: Minimalist (Pizarra/Cálido), Cyberpunk (Night City/Edgerunners),
+#          Gamer (Volt/Matrix/Rojo). Indices start at zero.
+theme = 0
+variant = 0
+accent = 0 # Minimalist: Terracota, Salvia, Cielo
+theme_schema = 1
+start_with_windows = false
+auto_start_audio = false
+minimize_to_tray = false
+close_to_tray = false
+mute_hotkey = false
+config_open = false
+
+# Los nombres seleccionados se escriben automáticamente. Ausente = Personalizado.
+[eq_preset]
+modified = false
+
+[mic_preset]
+modified = false
+
+[audio]
+# Leave empty to discover automatically. Use exact names for explicit selection.
+input = ""
+cable = ""
+monitor_device = ""
+auto_reconnect = false
+strongest_channel = false
+playback_buffer_ms = 15
+
+[dsp]
+enabled = [true, true, true, true, true, true, true]
+gain = 6.0
+high_pass_hz = 80.0
+gate_open = -40.0
+gate_close = -45.0
+gate_attack = 3.0
+gate_hold = 85.0
+gate_release = 140.0
+gate_use_vad = false
+denoise_strength = 1.0
+eq_hz = [100.0, 330.0, 1000.0, 3300.0, 8500.0]
+eq_gain = [0.0, 0.0, 0.0, 0.0, 0.0]
+eq_q = [0.707, 1.0, 1.0, 1.0, 0.707]
+threshold = -16.0
+ratio = 3.0
+attack = 8.0
+release = 120.0
+makeup = 2.0
+ceiling = -1.0
+lookahead_ms = 3.0

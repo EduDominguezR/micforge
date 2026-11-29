@@ -1,0 +1,264 @@
+import { Theme } from "theme.slint";
+import { TestState } from "teststate.slint";
+import { Navigation } from "nav.slint";
+
+// Botón propio: píldora en Aura, bisel en Aero y corte angular en Cyberpunk.
+export component StudioButton inherits Rectangle {
+    in property <string> text;
+    in property <string> name: root.text;
+    in property <bool> enabled: true;
+    in property <bool> primary: false;
+    in property <bool> compact: false;
+    in property <int> test-state: TestState.button-state;
+    in property <int> focus-id: -1;
+    property <bool> t-hover: action.has-hover || root.test-state == 0;
+    property <bool> t-pressed: action.pressed || root.test-state == 1;
+    property <bool> t-focus: keys.has-focus || root.test-state == 2;
+    property <bool> t-disabled: !root.enabled || root.test-state == 3;
+    callback clicked();
+
+    function restore-focus() {
+        if (root.focus-id >= 0 && Navigation.focus-owner == root.focus-id) {
+            keys.focus();
+        }
+    }
+    init => { root.restore-focus(); }
+    changed Navigation.focus-tick => { root.restore-focus(); }
+
+    min-height: root.compact ? 30px : 36px;
+    min-width: label.preferred-width + (root.compact ? 20px : 30px);
+    vertical-stretch: 0;
+    border-radius: Theme.cut ? (Theme.gamer ? Theme.radius-s : 0px) : Theme.radius-m;
+    border-width: 1px;
+    border-color: !root.enabled ? Theme.line.with-alpha(0.45)
+        : Theme.cut && root.t-disabled ? Theme.line.with-alpha(0.45)
+        : Theme.cut && root.t-focus ? Theme.secondary
+        : Theme.cut ? Theme.accent.with-alpha(0.7)
+        : keys.has-focus || root.primary ? Theme.accent
+        : action.has-hover ? Theme.accent.with-alpha(0.62) : Theme.line;
+    background: !root.enabled ? Theme.panel.with-alpha(0.45)
+        : Theme.gamer ? @linear-gradient(145deg,
+            Theme.panel.mix(Theme.accent, action.pressed ? 0.42 : action.has-hover ? 0.18 : 0.05),
+            Theme.bg)
+        : Theme.cut ? Theme.panel.mix(Theme.accent, root.t-disabled ? 0.02 : root.t-pressed ? 0.38 : root.t-hover ? 0.22 : 0.12)
+        : root.primary ? Theme.secondary.mix(Theme.accent, 0.22)
+        : Theme.panel.mix(Theme.accent, action.pressed ? 0.26 : action.has-hover ? 0.11 : 0.02);
+    animate background { duration: 130ms; }
+    forward-focus: keys;
+    accessible-role: button;
+    accessible-label: root.name;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+
+    label := Text {
+        width: parent.width;
+        height: parent.height;
+        text: root.text;
+        font-family: Theme.family;
+        font-size: root.compact ? 11px : 13px;
+        font-weight: 600;
+        color: !root.enabled ? Theme.quiet.with-alpha(0.62)
+            : root.primary ? (Theme.cut && !Theme.accent-bright ? #ffffff : #14211d) : Theme.text;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    if root.t-focus: Rectangle {
+        x: 0px; y: 0px;
+        width: parent.width; height: parent.height;
+        border-width: 2px;
+        border-color: Theme.cut ? Theme.secondary : Theme.accent;
+        border-radius: root.border-radius;
+    }
+    keys := FocusScope {
+        enabled: root.enabled;
+        changed has-focus => { if (keys.has-focus) { Navigation.focus-label = root.name; } }
+        key-pressed(event) => {
+            if event.text == " " || event.text == Key.Return { root.clicked(); return accept; }
+            return reject;
+        }
+    }
+    action := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { keys.focus(); root.clicked(); }
+    }
+}
+
+export component StudioCheck inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled: true;
+    in-out property <bool> checked: false;
+    callback toggled(bool);
+
+    height: 28px;
+    min-width: tick.width + label.preferred-width + 10px;
+    forward-focus: keys;
+    accessible-role: checkbox;
+    accessible-label: root.text;
+    accessible-checked: root.checked;
+    accessible-enabled: root.enabled;
+
+    tick := Rectangle {
+        x: 0px;
+        y: (parent.height - self.height) / 2;
+        width: 18px;
+        height: 18px;
+        border-radius: Theme.cut ? (Theme.gamer ? 3px : 0px) : 6px;
+        border-width: 1px;
+        border-color: !root.enabled ? Theme.line.with-alpha(0.5)
+            : root.checked || keys.has-focus ? Theme.accent : Theme.line;
+        background: !root.enabled ? Theme.panel.with-alpha(0.4)
+            : root.checked ? Theme.accent : Theme.panel;
+        animate background { duration: 120ms; }
+        Text {
+            width: parent.width;
+            height: parent.height;
+            text: "✓";
+            font-size: 12px;
+            font-weight: 700;
+            color: #14211d;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            opacity: root.checked ? 1 : 0;
+        }
+    }
+    label := Text {
+        x: tick.width + 8px;
+        width: parent.width - tick.width - 8px;
+        height: parent.height;
+        text: root.text;
+        font-family: Theme.family;
+        font-size: 13px;
+        color: root.enabled ? Theme.text : Theme.quiet;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    if keys.has-focus: Rectangle {
+        x: -4px; y: 2px;
+        width: parent.width + 8px; height: parent.height - 4px;
+        border-width: 1px; border-color: Theme.accent.with-alpha(0.7);
+        border-radius: Theme.cut ? 1px : 9px;
+    }
+    keys := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if event.text == " " || event.text == Key.Return {
+                root.checked = !root.checked;
+                root.toggled(root.checked);
+                return accept;
+            }
+            return reject;
+        }
+    }
+    action := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            keys.focus();
+            root.checked = !root.checked;
+            root.toggled(root.checked);
+        }
+    }
+}
+
+export component StudioInput inherits Rectangle {
+    in property <string> placeholder;
+    in property <bool> enabled: true;
+    in-out property <string> text;
+    callback edited(string);
+
+    min-height: 32px;
+    vertical-stretch: 0;
+    border-radius: Theme.cut ? (Theme.gamer ? 2px : 0px) : 12px;
+    border-width: 1px;
+    border-color: !root.enabled ? Theme.line.with-alpha(0.45)
+        : field.has-focus ? Theme.accent : Theme.line;
+    background: root.enabled ? Theme.panel : Theme.panel.with-alpha(0.5);
+
+    if root.text == "": Text {
+        x: 10px;
+        width: parent.width - 20px;
+        height: parent.height;
+        text: root.placeholder;
+        font-family: Theme.family;
+        font-size: 13px;
+        color: Theme.quiet.with-alpha(root.enabled ? 1 : 0.6);
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    field := TextInput {
+        x: 10px;
+        y: 0px;
+        width: parent.width - 20px;
+        height: parent.height;
+        text <=> root.text;
+        enabled: root.enabled;
+        single-line: true;
+        font-family: Theme.family;
+        font-size: 13px;
+        color: Theme.text;
+        edited => { root.edited(field.text); }
+    }
+}
+
+// Toggle de píldora segmentado, usado por Aura para Pizarra/Cálido.
+export component StudioPill inherits Rectangle {
+    in property <[string]> model;
+    in property <int> current-index: 0;
+    callback selected(int);
+
+    min-height: 32px;
+    min-width: segments.preferred-width + 6px;
+    vertical-stretch: 0;
+    border-radius: root.width / 2;
+    border-width: 1px;
+    border-color: keys.has-focus ? Theme.accent : Theme.line;
+    background: Theme.panel;
+    forward-focus: keys;
+    accessible-role: button;
+    accessible-label: "Variante del tema";
+    accessible-action-default => {
+        if root.model.length > 1 { root.selected(Math.mod(root.current-index + 1, root.model.length)); }
+    }
+
+    segments := HorizontalLayout {
+        padding: 3px;
+        spacing: 2px;
+        for caption[index] in root.model: Rectangle {
+            horizontal-stretch: 1;
+            border-radius: (root.height - 6px) / 2;
+            background: index == root.current-index ? Theme.accent : transparent;
+            animate background { duration: 150ms; }
+            Text {
+                width: parent.width;
+                height: parent.height;
+                text: caption;
+                font-family: Theme.family;
+                font-size: 12px;
+                font-weight: 600;
+                color: index == root.current-index ? #14211d : Theme.quiet;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                clicked => { keys.focus(); root.selected(index); }
+            }
+        }
+    }
+    keys := FocusScope {
+        key-pressed(event) => {
+            if event.text == Key.LeftArrow && root.current-index > 0 {
+                root.selected(root.current-index - 1);
+                return accept;
+            }
+            if event.text == Key.RightArrow && root.current-index + 1 < root.model.length {
+                root.selected(root.current-index + 1);
+                return accept;
+            }
+            return reject;
+        }
+    }
+}

@@ -1,0 +1,10 @@
+// Vista actual y salida única de los overlays (0 principal, 1 Avanzado, 2 presets).
+export global Navigation {
+    in-out property <int> view: 0;
+    // Control que abrió la vista: 0 ninguno, 1 Mostrar, 2/3 gestión de presets.
+    in-out property <int> focus-owner: 0;
+    in-out property <int> focus-tick: 0;
+    // Solo instrumentación: último control que tomó el foco (pruebas y capturas).
+    in-out property <string> focus-label: "";
+    callback back();
+}
