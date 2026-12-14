@@ -233,7 +233,14 @@ impl Coefficients {
 
     fn eq(index: usize, hz: f32, gain: f32, q: f32) -> Self {
         let a = amplitude(gain * 0.5);
-        let (s, c) = (2.0 * PI * hz / SR).sin_cos();
+        let w = 2.0 * PI * hz / SR;
+        // Place the outer bands on the shelf plateau rather than at its half-gain corner.
+        let w = match index {
+            0 => 2.0 * (3.0 * (w / 2.0).tan()).atan(),
+            4 => 2.0 * ((w / 2.0).tan() / 3.0).atan(),
+            _ => w,
+        };
+        let (s, c) = w.sin_cos();
         let alpha = s / (2.0 * q);
         let beta = 2.0 * a.sqrt() * alpha;
         let plus = a + 1.0;
@@ -837,6 +844,118 @@ mod tests {
         assert_eq!(d.gate_close, -41.0);
         assert_eq!(d.gain, 6.0);
         assert!(eq_db_at(&d, 1000.0).abs() < 0.01);
+    }
+
+    fn only_eq(gain: [f32; 5]) -> Dsp {
+        Dsp {
+            enabled: [false, false, false, true, false, false, false],
+            eq_gain: gain,
+            gain: 0.0,
+            ..Dsp::default()
+        }
+    }
+
+    /// RMS de salida con un seno de 0,1 y solo el EQ activo, en estado estable.
+    fn measure_eq_gain(dsp: &Dsp, hz: f32) -> f32 {
+        let params = Parameters::new(dsp);
+        let mut processor = Processor::new(dsp.clone());
+        processor.sync_mute(&params);
+        let (total, start, amp) = (24_000usize, 12_000usize, 0.1_f32);
+        let (mut sum, mut count, mut emitted) = (0.0_f64, 0_u64, 0_usize);
+        for i in 0..total {
+            let x = amp * (2.0 * PI * hz * i as f32 / SR).sin();
+            processor.push(x, &params, |y| {
+                if emitted >= start {
+                    sum += f64::from(y) * f64::from(y);
+                    count += 1;
+                }
+                emitted += 1;
+            });
+        }
+        let rms = (sum / count.max(1) as f64).sqrt() as f32;
+        db(rms / (amp / 2.0_f32.sqrt()))
+    }
+
+    #[test]
+    fn eq_gain_sweep_matches_analytic_response() {
+        let probes = [100.0, 330.0, 1000.0, 3300.0, 8500.0];
+        let gains = [-12.0, -6.0, 6.0, 12.0];
+        let mut worst = 0.0_f32;
+        println!("banda   -12 dB    -6 dB    +6 dB   +12 dB   (medido en su frecuencia)");
+        for band in 0..5 {
+            let mut row = format!("{:>5} Hz", probes[band] as i32);
+            for gain in gains {
+                let mut values = [0.0; 5];
+                values[band] = gain;
+                let dsp = only_eq(values);
+                let measured: [f32; 5] = std::array::from_fn(|p| measure_eq_gain(&dsp, probes[p]));
+                for (probe, value) in probes.iter().zip(measured) {
+                    let expected = eq_db_at(&dsp, *probe);
+                    let deviation = (value - expected).abs();
+                    worst = worst.max(deviation);
+                    assert!(
+                        deviation <= 0.5,
+                        "banda {} Hz {gain:+} dB a {probe} Hz: {value:.3} vs {expected:.3}",
+                        probes[band]
+                    );
+                }
+                assert!(
+                    (measured[band] - gain).abs() <= 0.5,
+                    "{} Hz: {:.3} dB, solicitado {gain:+} dB",
+                    probes[band],
+                    measured[band]
+                );
+                row.push_str(&format!("{:>9.2}", measured[band]));
+            }
+            println!("{row}");
+        }
+        println!("peor desviacion vs eq_db_at: {worst:.3} dB");
+
+        let flat = only_eq([0.0; 5]);
+        for probe in probes {
+            let value = measure_eq_gain(&flat, probe);
+            assert!(value.abs() <= 0.05, "plano a {probe} Hz: {value:.4} dB");
+            assert!(eq_db_at(&flat, probe).abs() <= 0.05);
+        }
+    }
+
+    #[test]
+    fn eq_gain_change_in_live_has_no_steps() {
+        let params = Parameters::new(&only_eq([0.0; 5]));
+        let mut processor = Processor::new(only_eq([0.0; 5]));
+        processor.sync_mute(&params);
+        let (amp, hz) = (0.1_f32, 1000.0_f32);
+        let mut samples = Vec::with_capacity(48_000);
+        for i in 0..48_000 {
+            if i == 20_000 {
+                params.set_band(2, 12.0);
+            }
+            let x = amp * (2.0 * PI * hz * i as f32 / SR).sin();
+            processor.push(x, &params, |y| samples.push(y));
+        }
+        let step = |from: usize, to: usize| {
+            samples[from..to]
+                .windows(2)
+                .map(|pair| (pair[1] - pair[0]).abs())
+                .fold(0.0, f32::max)
+        };
+        let (before, during, after) = (
+            step(2_000, 15_000),
+            step(18_000, 32_000),
+            step(38_000, 47_000),
+        );
+        assert!(
+            during <= after.max(before) * 1.5 + 0.01,
+            "salto durante el cambio: {during:.4} (estable {:.4})",
+            after.max(before)
+        );
+        let window = &samples[38_000..47_000];
+        let rms = (window.iter().map(|x| x * x).sum::<f32>() / window.len() as f32).sqrt();
+        let gain = db(rms / (amp / 2.0_f32.sqrt()));
+        assert!(
+            (gain - 12.0).abs() <= 0.5,
+            "ganancia tras el cambio: {gain:.2} dB"
+        );
     }
 }
 

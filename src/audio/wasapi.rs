@@ -37,29 +37,47 @@ fn host() -> Result<cpal::Host, String> {
 
 pub fn devices() -> Result<Devices, String> {
     let host = host()?;
-    let inputs = host
+    let mut inputs = Vec::new();
+    let mut captures = Vec::new();
+    for name in host
         .input_devices()
         .map_err(|e| e.to_string())?
         .filter_map(|device| identify(&device))
-        .filter(|name| !is_cable_input(name))
-        .collect();
+    {
+        if is_cable_input(&name) {
+            captures.push(name);
+        } else {
+            inputs.push(name);
+        }
+    }
     let outputs: Vec<_> = host
         .output_devices()
         .map_err(|e| e.to_string())?
         .filter_map(|device| identify(&device))
         .collect();
-    let (cables, monitors) = outputs.into_iter().partition(|name| is_cable_output(name));
+    let (mut cables, mut monitors): (Vec<_>, Vec<_>) =
+        outputs.into_iter().partition(|name| is_cable_output(name));
     let default_input = host
         .default_input_device()
         .as_ref()
         .and_then(identify)
         .filter(|name| !is_cable_input(name));
+    for list in [&mut inputs, &mut captures, &mut cables, &mut monitors] {
+        list.sort();
+    }
     Ok(Devices {
         inputs,
         cables,
+        captures,
         monitors,
         default_input,
     })
+}
+
+pub fn default_output_name() -> Option<String> {
+    let host = host().ok()?;
+    host.default_output_device()
+        .and_then(|device| identify(&device))
 }
 
 fn unique(devices: impl Iterator<Item = Device>, name: &str) -> Result<Device, String> {
@@ -90,14 +108,11 @@ fn select(devices: &Devices, config: &Audio) -> Result<(Device, Device, Option<D
             .cables
             .first()
             .map(String::as_str)
-            .ok_or("Instala VB-CABLE para iniciar.")?
+            .ok_or("Selecciona una salida válida para iniciar.")?
     } else {
         &config.cable
     };
-    if is_cable_input(input_name)
-        || !is_cable_output(cable_name)
-        || input_name.eq_ignore_ascii_case(cable_name)
-    {
+    if is_cable_input(input_name) || input_name.eq_ignore_ascii_case(cable_name) {
         return Err("La captura y la salida virtual deben usar dispositivos distintos.".into());
     }
     let input = unique(host.input_devices().map_err(|e| e.to_string())?, input_name)?;
@@ -110,6 +125,7 @@ fn select(devices: &Devices, config: &Audio) -> Result<(Device, Device, Option<D
     } else {
         if is_cable_output(&config.monitor_device)
             || config.monitor_device.eq_ignore_ascii_case(input_name)
+            || config.monitor_device.eq_ignore_ascii_case(cable_name)
         {
             return Err("Selecciona audífonos distintos del micrófono y del cable virtual.".into());
         }
@@ -458,6 +474,65 @@ macro_rules! format_stream {
     };
 }
 
+/// Highest absolute sample seen while listening to `name` for `duration`.
+pub fn probe_capture(name: &str, duration: Duration) -> Result<f32, String> {
+    let host = host()?;
+    let device = unique(host.input_devices().map_err(|e| e.to_string())?, name)?;
+    let supported = device.default_input_config().map_err(|e| e.to_string())?;
+    validate(&supported)?;
+    let peak = Arc::new(AtomicU32::new(0f32.to_bits()));
+    let error = Arc::new(AtomicBool::new(false));
+    let stream = format_stream!(
+        supported.sample_format(),
+        build_probe,
+        &device,
+        supported.config(),
+        peak.clone(),
+        error.clone()
+    )?;
+    stream.play().map_err(|e| e.to_string())?;
+    let start = Instant::now();
+    while start.elapsed() < duration && !error.load(Relaxed) {
+        thread::sleep(Duration::from_millis(50));
+    }
+    drop(stream);
+    if error.load(Relaxed) {
+        return Err("La captura del cable falló durante la prueba.".into());
+    }
+    Ok(f32::from_bits(peak.load(Relaxed)))
+}
+
+fn build_probe<T>(
+    device: &Device,
+    config: &StreamConfig,
+    peak: Arc<AtomicU32>,
+    error: Arc<AtomicBool>,
+) -> Result<Stream, String>
+where
+    T: SizedSample,
+    f32: FromSample<T>,
+{
+    device
+        .build_input_stream(
+            config,
+            move |data: &[T], _| {
+                let mut local = 0f32;
+                for value in data {
+                    let sample = value.to_sample::<f32>();
+                    if sample.is_finite() {
+                        local = local.max(sample.abs());
+                    }
+                }
+                if local > 0.0 {
+                    peak.fetch_max(local.to_bits(), Relaxed);
+                }
+            },
+            move |_| error.store(true, Relaxed),
+            None,
+        )
+        .map_err(|e| e.to_string())
+}
+
 fn playback(
     device: &Device,
     audition: bool,
@@ -598,13 +673,19 @@ impl Engine {
             / 1000.0
     }
 
-    pub fn adapt_buffer(&mut self) -> Option<u32> {
-        let next = self.growth.observe(
+    pub(crate) fn adapt_buffer(&mut self) -> Option<super::buffer::Change> {
+        let change = self.growth.observe(
             self.started.elapsed(),
             self.counters.cable_under.load(Relaxed),
         )?;
-        self.counters.target_ms.store(next, Relaxed);
-        Some(next)
+        self.counters
+            .target_ms
+            .store(self.growth.target_ms(), Relaxed);
+        Some(change)
+    }
+
+    pub fn buffer_ms(&self) -> u32 {
+        self.counters.target_ms.load(Relaxed)
     }
 
     pub fn queue_diagnostics(&self) -> String {

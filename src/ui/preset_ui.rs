@@ -20,6 +20,18 @@ fn display_label(kind: Kind, name: &str, theme: usize, variant: usize) -> String
         (Kind::Eq, "Laptop/auriculares") => "LAPTOP FIX",
         (Kind::Eq, "Competitivo") => "COMBAT COMMS",
         (Kind::Eq, "Reducir sibilancia") => "DE-ESSER",
+        (Kind::Eq, "Voz grave (radio)") => "RADIO VOICE",
+        (Kind::Eq, "Presencia") => "PRESENCE",
+        (Kind::Eq, "Bass Boost") => "BASS BOOST",
+        (Kind::Eq, "Treble Boost") => "TREBLE BOOST",
+        (Kind::Eq, "Rock") => "ROCK // LIVE",
+        (Kind::Eq, "Pop") => "POP // SYNTH",
+        (Kind::Eq, "Hip-Hop") => "HIP-HOP // BEAT",
+        (Kind::Eq, "Electrónica") => "ELECTRO // CLUB",
+        (Kind::Eq, "Jazz") => "JAZZ // CLUB",
+        (Kind::Eq, "Clásica") => "CLASSICAL",
+        (Kind::Eq, "Loudness") => "LOUDNESS",
+        (Kind::Eq, "Voz en música") => "VOX IN MUSIC",
         (Kind::Mic, "Personalizado") => "CUSTOM",
         (Kind::Mic, "Mic bajo (boost)") => "LOW MIC BOOST",
         (Kind::Mic, "Dinámico") => "DYNAMIC MIC",
@@ -58,7 +70,11 @@ impl State {
         }
     }
 
-    pub(super) fn refresh_presets(&self, ui: &Studio) {
+    /// Valores ya calculados de los selectores de presets: se calculan con
+    /// el estado prestado y se pintan al soltarlo (los setters pueden
+    /// reentrar en callbacks de forma síncrona).
+    pub(super) fn presets_view(&self, ui: &Studio) -> PresetsView {
+        let mut view = PresetsView::default();
         for kind in [Kind::Eq, Kind::Mic] {
             let entries = self.presets.entries(kind);
             let selection = self.selection(kind);
@@ -74,32 +90,49 @@ impl State {
                     .position(|p| Some(p.name()) == selection.name.as_deref())
                     .map_or(0, |i| i as i32 + 1)
             };
+            let label = |name| display_label(kind, name, self.config.theme, self.config.variant);
             let names = strings(
-                std::iter::once("Personalizado")
-                    .chain(entries.iter().map(Preset::name))
-                    .map(|name| display_label(kind, name, self.config.theme, self.config.variant)),
+                std::iter::once(label("Personalizado")).chain(entries.iter().map(|preset| {
+                    let name = preset.name();
+                    if self.presets.user(kind, name).is_some() {
+                        return name.to_owned();
+                    }
+                    let title = label(name);
+                    if kind != Kind::Eq || name == "Plano" {
+                        title
+                    } else if presets::is_music_eq(name) {
+                        format!("Música · {title}")
+                    } else {
+                        format!("Voz · {title}")
+                    }
+                })),
             );
             let state = if selection.modified { "Modificado" } else { "" };
             match kind {
                 Kind::Eq => {
-                    ui.set_eq_presets(names);
-                    ui.set_eq_preset_index(index);
-                    ui.set_eq_preset_status(state.into());
+                    view.eq_presets = names;
+                    view.eq_index = index;
+                    view.eq_status = state.into();
                 }
                 Kind::Mic => {
-                    ui.set_mic_presets(names);
-                    ui.set_mic_preset_index(index);
-                    ui.set_mic_preset_status(state.into());
+                    view.mic_presets = names;
+                    view.mic_index = index;
+                    view.mic_status = state.into();
                 }
             }
         }
         let kind = kind_from_ui(ui.get_manage_kind());
         let selected = self.selection(kind).name.as_deref();
-        let user = selected.is_some_and(|name| self.presets.user(kind, name).is_some());
-        ui.set_manage_user(user);
-        ui.set_manage_saved(selected.is_some());
-        ui.set_manage_writable(self.presets_writable);
-        ui.set_manage_modified(self.selection(kind).modified);
+        view.manage_user = selected.is_some_and(|name| self.presets.user(kind, name).is_some());
+        view.manage_saved = selected.is_some();
+        view.manage_writable = self.presets_writable;
+        view.manage_modified = self.selection(kind).modified;
+        view
+    }
+
+    pub(super) fn refresh_presets(&self, ui: &Studio) {
+        let view = self.presets_view(ui);
+        render_presets(ui, &view);
     }
 
     pub(super) fn mark_preset_modified(&mut self, ui: &Studio, kind: Kind) {
@@ -342,6 +375,34 @@ impl State {
         self.presets = next;
         Ok(())
     }
+}
+
+#[derive(Default)]
+pub(super) struct PresetsView {
+    eq_presets: slint::ModelRc<slint::SharedString>,
+    eq_index: i32,
+    eq_status: String,
+    mic_presets: slint::ModelRc<slint::SharedString>,
+    mic_index: i32,
+    mic_status: String,
+    manage_user: bool,
+    manage_saved: bool,
+    manage_writable: bool,
+    manage_modified: bool,
+}
+
+/// Pinta una [`PresetsView`] ya calculada (sin retener préstamos del estado).
+pub(super) fn render_presets(ui: &Studio, view: &PresetsView) {
+    ui.set_eq_presets(view.eq_presets.clone());
+    ui.set_eq_preset_index(view.eq_index);
+    ui.set_eq_preset_status(view.eq_status.clone().into());
+    ui.set_mic_presets(view.mic_presets.clone());
+    ui.set_mic_preset_index(view.mic_index);
+    ui.set_mic_preset_status(view.mic_status.clone().into());
+    ui.set_manage_user(view.manage_user);
+    ui.set_manage_saved(view.manage_saved);
+    ui.set_manage_writable(view.manage_writable);
+    ui.set_manage_modified(view.manage_modified);
 }
 
 fn kind_from_ui(group: i32) -> Kind {

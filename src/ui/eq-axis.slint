@@ -1,0 +1,16 @@
+import { Theme } from "theme.slint";
+
+export component EqFrequencyAxis inherits Rectangle {
+    height: 16px;
+    // Equal decade intervals on the plot's logarithmic 20 Hz–20 kHz scale.
+    for label[index] in ["100 Hz", "1 kHz", "10 kHz"]: Text {
+        x: parent.width * (0.233 + index / 3.0) - self.width / 2;
+        width: self.preferred-width;
+        height: parent.height;
+        text: label;
+        font-family: Theme.family;
+        font-size: 11px;
+        color: Theme.text;
+        vertical-alignment: center;
+    }
+}

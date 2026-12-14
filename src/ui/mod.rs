@@ -1,3 +1,4 @@
+mod music_ui;
 #[cfg(windows)]
 pub(crate) mod native;
 mod plot;
@@ -25,6 +26,8 @@ struct Scope {
     trails: [[f32; 96]; 3],
     last_wave: Option<[f32; 480]>,
     last_style: Option<(slint::Color, slint::Color, bool)>,
+    text_at: Option<Instant>,
+    scope_tick: u8,
 }
 
 #[cfg(any(windows, test))]
@@ -36,6 +39,8 @@ impl Scope {
             trails: [[0.5; 96]; 3],
             last_wave: None,
             last_style: None,
+            text_at: None,
+            scope_tick: 0,
         }
     }
 }
@@ -61,8 +66,13 @@ struct State {
     assets: PathBuf,
     params: Arc<dsp::Parameters>,
     devices: audio::Devices,
+    #[cfg(windows)]
+    device_scan: Option<std::sync::mpsc::Receiver<DeviceScan>>,
+    #[cfg(windows)]
+    cable_report: String,
     dirty: Option<Instant>,
     writable: bool,
+    music_dirty: bool,
     boot: Option<Instant>,
     feedback: Option<(String, Instant, Instant)>,
     minimized: bool,
@@ -82,6 +92,14 @@ struct State {
     hidden_to_tray: bool,
     #[cfg(windows)]
     scope: Scope,
+}
+
+#[cfg(windows)]
+type DeviceScan = (Result<audio::Devices, String>, crate::cable::Report);
+
+#[cfg(windows)]
+fn enumerate_devices() -> DeviceScan {
+    (audio::devices(), crate::cable::detect_for_ui())
 }
 
 impl State {
@@ -110,8 +128,23 @@ impl State {
         }
     }
 
-    fn refresh(&mut self, ui: &Studio) {
-        match audio::devices() {
+    #[cfg(windows)]
+    fn apply_device_scan(&mut self, ui: &Studio, (devices, report): DeviceScan, startup: bool) {
+        use crate::cable::CableState;
+        let status = match report.state {
+            CableState::Ready => crate::CableStatus::Ready,
+            CableState::DisabledOrHidden => crate::CableStatus::DisabledOrHidden,
+            CableState::Missing => crate::CableStatus::Missing,
+            CableState::Unknown(_) => crate::CableStatus::Unknown,
+        };
+        if startup {
+            crate::diagnostics::log(&self.path, &report.details);
+        }
+        self.cable_report = report.details;
+        ui.set_cable_state(status);
+        ui.set_missing_capture(report.missing_capture);
+        match devices {
+            Ok(devices) if !startup && devices == self.devices => return,
             Ok(devices) => self.devices = devices,
             Err(error) => {
                 crate::diagnostics::log(&self.path, &error);
@@ -119,42 +152,226 @@ impl State {
                 return;
             }
         }
+        let dropdown = ui.global::<Dropdown>();
+        if dropdown.get_open() && (3..=5).contains(&dropdown.get_owner()) {
+            dropdown.invoke_close();
+        }
+        ui.set_probe_verdict(false);
+        self.migrate_output(ui, startup);
         let devices = &self.devices;
         ui.set_inputs(strings(&devices.inputs));
-        ui.set_cables(strings(&devices.cables));
         ui.set_headphones(strings(
             std::iter::once("Sin monitor").chain(devices.monitors.iter().map(String::as_str)),
         ));
         ui.set_input_index(devices.selection(&self.config.audio, 0));
-        ui.set_cable_index(devices.selection(&self.config.audio, 1));
         ui.set_headphone_index(devices.selection(&self.config.audio, 2));
-        #[cfg(windows)]
-        ui.set_has_cable(crate::cable::installed().unwrap_or(false));
-        #[cfg(not(windows))]
-        ui.set_has_cable(false);
-        ui.set_status(
-            if !cfg!(windows) {
-                "Vista de interfaz. WASAPI y VB-CABLE requieren Windows."
-            } else if devices.cables.is_empty() {
-                "Instala VB-CABLE y vuelve a buscar dispositivos."
-            } else if devices.inputs.is_empty() {
-                "Conecta un micrófono y vuelve a buscar dispositivos."
-            } else if (0..3).any(|group| devices.selection(&self.config.audio, group) < 0) {
-                "Vuelve a seleccionar los dispositivos que se desconectaron."
-            } else {
-                "Listo para iniciar."
+        self.show_outputs(ui);
+        if startup || (!ui.get_running() && !ui.get_retrying()) {
+            ui.set_status(
+                if devices.inputs.is_empty() {
+                    "Conecta un micrófono y vuelve a buscar dispositivos."
+                } else {
+                    ""
+                }
+                .into(),
+            );
+        }
+        self.update_hud(ui);
+    }
+
+    #[cfg(windows)]
+    fn refresh_devices(&mut self, ui: &Studio) {
+        if self.device_scan.is_some() {
+            return;
+        }
+        let (send, receive) = std::sync::mpsc::channel();
+        let weak = ui.as_weak();
+        match std::thread::Builder::new().spawn(move || {
+            let _ = send.send(enumerate_devices());
+            let _ = weak.upgrade_in_event_loop(|ui| ui.invoke_devices_enumerated());
+        }) {
+            Ok(_) => {
+                self.device_scan = Some(receive);
+                ui.set_refreshing_devices(true);
             }
-            .into(),
-        );
+            Err(error) => {
+                ui.set_status(format!("No se pudieron listar los dispositivos. {error}").into())
+            }
+        }
+    }
+
+    fn output_names<'a>(&'a self, ui: &Studio) -> impl Iterator<Item = &'a String> {
+        let all = ui.get_show_all_outputs();
+        let chosen = &self.config.audio.cable;
+        let devices = &self.devices;
+        devices
+            .cables
+            .iter()
+            .filter(move |name| all || devices.capture_for(name).is_some() || *name == chosen)
+            .chain(
+                devices
+                    .monitors
+                    .iter()
+                    .filter(move |name| all || *name == chosen),
+            )
+    }
+
+    fn output_label(&self, name: &str) -> String {
+        if audio::virtual_endpoint(name, true) && self.devices.capture_for(name).is_none() {
+            format!("{name} (sin par de grabación)")
+        } else {
+            name.to_owned()
+        }
+    }
+
+    fn show_outputs(&self, ui: &Studio) {
+        let labels: Vec<String> = self
+            .output_names(ui)
+            .map(|name| self.output_label(name))
+            .collect();
+        let chosen = self.output_label(&self.config.audio.cable);
+        let index = if self.config.audio.cable.is_empty() {
+            if labels.is_empty() {
+                -1
+            } else {
+                0
+            }
+        } else {
+            labels
+                .iter()
+                .position(|label| *label == chosen)
+                .map_or(-1, |i| i as i32)
+        };
+        ui.set_cables(strings(labels));
+        ui.set_cable_index(index);
+        self.show_output_validity(ui);
+    }
+
+    fn show_output_validity(&self, ui: &Studio) {
+        let selected = self.devices.selected_output(&self.config.audio);
+        ui.set_output_valid(selected.is_some());
+        #[cfg(any(windows, test))]
+        {
+            ui.set_unrecognized_output(
+                selected.is_some_and(|name| !audio::virtual_endpoint(name, true)),
+            );
+            ui.set_unpaired_output(selected.is_some_and(|name| {
+                audio::virtual_endpoint(name, true) && self.devices.capture_for(name).is_none()
+            }));
+        }
+    }
+
+    #[cfg(windows)]
+    fn migrate_output(&mut self, ui: &Studio, startup: bool) {
+        let current = self.config.audio.cable.clone();
+        let exists = self.devices.cables.contains(&current);
+        // A live selection made with "Mostrar todas las salidas" is respected.
+        if !startup && exists {
+            return;
+        }
+        if self.devices.capture_for(&current).is_some() {
+            return;
+        }
+        let Some(best) = self.devices.preferred_cable().cloned() else {
+            return;
+        };
+        if best == current {
+            return;
+        }
+        self.config.audio.cable = best.clone();
+        self.touch();
+        ui.set_probe_verdict(false);
+        let message = if current.is_empty() {
+            format!("Salida virtual elegida: {best}.")
+        } else {
+            format!("Cambiada la salida a {best}: {current} no tiene par de grabación.")
+        };
+        crate::diagnostics::log(&self.path, &format!("Migración de salida: {message}"));
+        self.feedback(message);
+    }
+
+    #[cfg(windows)]
+    fn update_hud(&self, ui: &Studio) {
+        use crate::CableStatus;
+        let capture = self.devices.capture_for(&self.config.audio.cable);
+        let hint = match capture {
+            Some(capture) => format!("En Discord/OBS elige: {capture}"),
+            None => "Sin par de grabación: activa la captura del cable en Sonido.".to_owned(),
+        };
+        if ui.get_capture_hint().as_str() != hint {
+            ui.set_capture_hint(hint.into());
+        }
+        if ui.get_probing_output() {
+            ui.set_hud_state(0);
+            let text = "Probando la salida. Habla o reproduce audio.";
+            if ui.get_hud_text().as_str() != text {
+                ui.set_hud_text(text.into());
+            }
+            return;
+        }
+        if ui.get_probe_verdict()
+            && ui.get_output_valid()
+            && ui.get_cable_state() == crate::CableStatus::Ready
+        {
+            return;
+        }
+        let (state, text) = match (
+            ui.get_cable_state(),
+            capture,
+            ui.get_output_valid(),
+            ui.get_running(),
+        ) {
+            (CableStatus::Missing, ..) => (
+                2,
+                "No encuentro el cable virtual. Instálalo o actívalo en Sonido.",
+            ),
+            (CableStatus::Unknown, ..) => (2, "No pude comprobar el cable. Pulsa Reparar."),
+            (CableStatus::DisabledOrHidden, ..) => {
+                (2, "El cable está instalado pero desactivado en Sonido.")
+            }
+            (CableStatus::Unchecked, ..) => (1, "Comprobando el cable…"),
+            (_, None, ..) => (
+                1,
+                "Esta salida no tiene par de grabación. Elige otra o actívala en Sonido.",
+            ),
+            (_, Some(_), false, _) => (
+                2,
+                "La salida elegida no es válida. Elige la salida virtual.",
+            ),
+            (_, Some(_), true, false) => (0, "Todo listo. Pulsa Iniciar para procesar tu voz."),
+            (_, Some(_), true, true) => (0, "Todo listo. Discord/OBS recibirán tu voz."),
+        };
+        ui.set_hud_state(state);
+        if ui.get_hud_text().as_str() != text {
+            ui.set_hud_text(text.into());
+        }
     }
 
     fn change_device(&mut self, ui: &Studio, group: i32, index: i32) {
+        ui.set_probe_verdict(false);
         let Ok(index) = usize::try_from(index) else {
             return;
         };
+        if group == 1 {
+            let Some(name) = self.output_names(ui).nth(index).cloned() else {
+                return;
+            };
+            if audio::virtual_endpoint(&name, true) && self.devices.capture_for(&name).is_none() {
+                let message =
+                    format!("{name} no tiene par de grabación; Discord/OBS no recibirán audio.");
+                crate::diagnostics::log(&self.path, &message);
+                self.feedback(message);
+            }
+            self.config.audio.cable = name;
+            ui.set_cable_index(index as i32);
+            self.show_output_validity(ui);
+            #[cfg(windows)]
+            self.update_hud(ui);
+            self.touch();
+            return;
+        }
         let (names, config) = match group {
             0 => (&self.devices.inputs, &mut self.config.audio.input),
-            1 => (&self.devices.cables, &mut self.config.audio.cable),
             2 => (
                 &self.devices.monitors,
                 &mut self.config.audio.monitor_device,
@@ -172,14 +389,15 @@ impl State {
         }
         match group {
             0 => ui.set_input_index(index as i32),
-            1 => ui.set_cable_index(index as i32),
             _ => ui.set_headphone_index(index as i32),
         }
+        self.show_output_validity(ui);
         self.touch();
     }
 
     #[cfg(windows)]
     fn toggle_engine(&mut self, ui: &Studio) {
+        ui.set_probe_verdict(false);
         let was_retrying = self.reconnect_at.take().is_some();
         ui.set_retrying(false);
         self.retry_step = 0;
@@ -191,6 +409,7 @@ impl State {
             reset_visual(ui);
             ui.set_running(false);
             ui.set_status("Procesamiento detenido.".into());
+            self.update_hud(ui);
             return;
         }
         if was_retrying {
@@ -240,6 +459,130 @@ impl State {
     fn toggle_engine(&mut self, _: &Studio) {}
 
     #[cfg(windows)]
+    fn probe_output(&mut self, ui: &Studio) {
+        if ui.get_probing_output() {
+            return;
+        }
+        let Some(capture) = self
+            .devices
+            .capture_for(&self.config.audio.cable)
+            .map(str::to_owned)
+        else {
+            self.feedback("No hay captura pareada para probar la salida.".into());
+            self.update_hud(ui);
+            return;
+        };
+        if !ui.get_running() {
+            self.start_engine(ui, false);
+        }
+        let input_level = ui.get_input_meter();
+        ui.set_probe_verdict(false);
+        ui.set_probing_output(true);
+        ui.set_hud_state(0);
+        ui.set_hud_text(format!("Probando {capture} durante 2 s…").into());
+        crate::diagnostics::log(&self.path, &format!("Prueba de salida: {capture}"));
+        let weak = ui.as_weak();
+        let log = self.path.clone();
+        let _ = std::thread::Builder::new().spawn(move || {
+            let result = audio::probe_capture(&capture, Duration::from_secs(2));
+            let _ = weak.upgrade_in_event_loop(move |ui| {
+                ui.set_probing_output(false);
+                match result {
+                    Ok(peak) => {
+                        let db = 20.0 * peak.max(1e-6).log10();
+                        let ok = peak > 1e-3 && input_level > 0.005;
+                        crate::diagnostics::log(
+                            &log,
+                            &format!(
+                                "Prueba de salida: pico {db:.1} dBFS, entrada {input_level:.3} => {}",
+                                if ok { "ok" } else { "sin audio" }
+                            ),
+                        );
+                        if ok {
+                            ui.set_hud_state(0);
+                            ui.set_hud_text("Discord/OBS recibirán tu voz.".into());
+                        } else if input_level <= 0.005 {
+                            ui.set_hud_state(2);
+                            ui.set_hud_text(
+                                "No llega voz al micrófono. Habla mientras pulsas Probar.".into(),
+                            );
+                        } else {
+                            ui.set_hud_state(2);
+                            ui.set_hud_text("No llega audio al cable. Pulsa Reparar.".into());
+                        }
+                    }
+                    Err(error) => {
+                        crate::diagnostics::log(&log, &format!("Prueba de salida: {error}"));
+                        ui.set_hud_state(2);
+                        ui.set_hud_text(format!("No pude probar la salida. {error}").into());
+                    }
+                }
+                ui.set_probe_verdict(true);
+            });
+        });
+    }
+
+    #[cfg(windows)]
+    fn repair(&mut self, ui: &Studio) {
+        let was_running = self.engine.is_some();
+        let old_input = self.config.audio.input.clone();
+        let old_cable = self.config.audio.cable.clone();
+        let old_monitor = self.config.audio.monitor_device.clone();
+        self.apply_device_scan(ui, enumerate_devices(), false);
+        let mut changes = Vec::new();
+        if !self.devices.inputs.contains(&self.config.audio.input) {
+            if let Some(name) = self
+                .devices
+                .default_input
+                .clone()
+                .or_else(|| self.devices.inputs.first().cloned())
+            {
+                self.config.audio.input = name;
+                self.touch();
+            }
+        }
+        if self.devices.capture_for(&self.config.audio.cable).is_none() {
+            if let Some(best) = self.devices.preferred_cable().cloned() {
+                self.config.audio.cable = best;
+                self.touch();
+            }
+        }
+        if !self.config.audio.monitor_device.is_empty()
+            && !self
+                .devices
+                .monitors
+                .contains(&self.config.audio.monitor_device)
+        {
+            self.config.audio.monitor_device.clear();
+            self.touch();
+        }
+        if old_input != self.config.audio.input {
+            changes.push(format!("micrófono → {}", self.config.audio.input));
+        }
+        if old_cable != self.config.audio.cable {
+            changes.push(format!("salida → {}", self.config.audio.cable));
+        }
+        if old_monitor != self.config.audio.monitor_device {
+            changes.push("audífonos reiniciados".to_owned());
+        }
+        if was_running {
+            self.engine = None;
+            ui.set_running(false);
+            if self.start_engine(ui, false) {
+                changes.push("motor reiniciado".to_owned());
+            }
+        }
+        let message = if changes.is_empty() {
+            "Reparado: no había nada que cambiar.".to_owned()
+        } else {
+            format!("Reparado: {}.", changes.join(", "))
+        };
+        self.feedback(message.clone());
+        crate::diagnostics::log(&self.path, &format!("Reparar: {message}"));
+        self.update_hud(ui);
+        self.probe_output(ui);
+    }
+
     fn check_engine(&mut self, ui: &Studio) {
         if self.engine.as_ref().is_some_and(audio::Engine::failed) {
             crate::diagnostics::log(&self.path, "WASAPI perdió la conexión");
@@ -264,19 +607,29 @@ impl State {
                 self.schedule_retry(ui);
             }
         }
-        if let Some(next) = self.engine.as_mut().and_then(audio::Engine::adapt_buffer) {
-            self.config.audio.playback_buffer_ms = next;
+        if let Some(change) = self.engine.as_mut().and_then(audio::Engine::adapt_buffer) {
+            match change {
+                audio::Change::Raised(next) => {
+                    self.config.audio.confirm_buffer_raise(next);
+                }
+                audio::Change::Lowered(next) => {
+                    self.config.audio.playback_buffer_ms = next;
+                    self.config.audio.pending_buffer_ms = 0;
+                }
+            }
             self.touch();
             if self.minimized {
                 self.save(ui);
             }
         }
         if self.minimized {
+            // Oculto en la bandeja: nada de tocar propiedades ni repintar.
             return;
         }
+        self.update_hud(ui);
         let latency = if let Some(engine) = &self.engine {
             let dsp = &self.config.dsp;
-            let buffer = self.config.audio.playback_buffer_ms.clamp(10, 100) as f32;
+            let buffer = engine.buffer_ms().clamp(10, 100) as f32;
             let algorithm =
                 20.0 + (2.0 * dsp.gate_attack).clamp(2.0, 12.0) + dsp.lookahead_ms + buffer;
             let wasapi = engine.wasapi_latency_ms();
@@ -430,19 +783,23 @@ fn frequency_label(frequency: f32) -> String {
 fn eq_display(ui: &Studio, settings: &config::Dsp) {
     ui.set_band_labels(strings(settings.eq_hz.map(frequency_label)));
     ui.set_stage_values(model(settings.enabled.to_vec()));
-    ui.set_eq_image(eq_curve(ui, settings));
+    show_eq_curve(ui, settings);
     ui.set_gate_threshold(settings.gate_open);
     ui.set_gain(settings.gain);
     ui.set_gain_text(format!("+{:.1} dB", settings.gain).into());
 }
 
-fn eq_curve(ui: &Studio, settings: &config::Dsp) -> slint::Image {
-    let height = |frequency| 0.5 - dsp::eq_db_at(settings, frequency).clamp(-18.0, 18.0) / 40.0;
-    let values: [f32; 65] = std::array::from_fn(|i| {
-        let progress = i as f32 / 64.0;
+fn show_eq_curve(ui: &Studio, settings: &config::Dsp) {
+    let response: [f32; 129] = std::array::from_fn(|i| {
+        let progress = i as f32 / 128.0;
         let frequency = 20.0 * 1000.0_f32.powf(progress);
-        height(frequency)
+        dsp::eq_db_at(settings, frequency)
     });
+    let peak = response.iter().map(|db| db.abs()).fold(0.0, f32::max);
+    let range = (peak / 0.9).max(20.0);
+    let height = |db| 0.5 - db / (2.0 * range);
+    let values = response.map(height);
+    ui.set_eq_db_range(range);
     let mut plot = plot::Plot::new();
     if ui.get_theme_index() == 0 {
         let accent = ui.global::<Theme>().get_accent();
@@ -460,17 +817,22 @@ fn eq_curve(ui: &Studio, settings: &config::Dsp) -> slint::Image {
         let accent = theme.get_accent();
         let secondary = theme.get_secondary();
         plot.response(&values, [accent, secondary, secondary]);
-        for (frequency, gain) in settings.eq_hz.into_iter().zip(settings.eq_gain) {
+        for (frequency, gain) in settings
+            .eq_hz
+            .into_iter()
+            .zip(settings.eq_gain)
+            .filter(|_| settings.enabled[3])
+        {
             plot.node(
                 (frequency / 20.0).log10() / 3.0,
-                height(frequency),
+                height(dsp::eq_db_at(settings, frequency)).clamp(0.0, 1.0),
                 if gain > 0.0 { accent } else { secondary },
             );
         }
     } else {
         plot.trace(&values, theme::color(0xffffff), 1.7);
     }
-    plot.image()
+    ui.set_eq_image(plot.image());
 }
 
 #[cfg(windows)]
@@ -501,8 +863,13 @@ fn render_signal(ui: &Studio, sample: dsp::Snapshot, scope: &mut Scope) {
             format!("{db:.1} dBFS")
         }
     };
-    let input_meter = meter(sample.input_db);
-    let output_meter = meter(sample.output_db);
+    let mut input_meter = meter(sample.input_db);
+    let mut output_meter = meter(sample.output_db);
+    if ui.get_theme_index() == 2 {
+        // AeroDeck ya muestra estos niveles en 24 y 7 pasos, respectivamente.
+        input_meter = (input_meter * 24.0).round() / 24.0;
+        output_meter = (output_meter * 7.0).round() / 7.0;
+    }
     if ui.get_input_meter() != input_meter {
         ui.set_input_meter(input_meter);
     }
@@ -510,15 +877,21 @@ fn render_signal(ui: &Studio, sample: dsp::Snapshot, scope: &mut Scope) {
         ui.set_output_meter(output_meter);
     }
     let input = db_text(sample.input_db);
-    let output = db_text(sample.output_db);
-    let reduction = format!("{:.1} dB", sample.reduction_db);
-    if ui.get_input_text().as_str() != input {
+    let due = scope
+        .text_at
+        .is_none_or(|at| at.elapsed() >= Duration::from_millis(200));
+    if due {
+        scope.text_at = Some(Instant::now());
+    }
+    if due && ui.get_input_text().as_str() != input {
         ui.set_input_text(input.into());
     }
-    if ui.get_output_text().as_str() != output {
+    let output = db_text(sample.output_db);
+    let reduction = format!("{:.1} dB", sample.reduction_db);
+    if due && ui.get_output_text().as_str() != output {
         ui.set_output_text(output.into());
     }
-    if ui.get_reduction_text().as_str() != reduction {
+    if due && ui.get_reduction_text().as_str() != reduction {
         ui.set_reduction_text(reduction.into());
     }
     if ui.get_gate_open() != sample.open {
@@ -533,6 +906,11 @@ fn render_signal(ui: &Studio, sample: dsp::Snapshot, scope: &mut Scope) {
             .unwrap_or(0.0);
         0.5 - peak * if ui.get_theme_index() == 1 { 0.2 } else { 0.46 }
     });
+    // El osciloscopio se repinta a 20 fps sobre el tick de 30 fps: 2 de cada 3.
+    scope.scope_tick = (scope.scope_tick + 1) % 3;
+    if scope.scope_tick == 0 {
+        return;
+    }
     let theme = ui.global::<Theme>();
     let secondary = theme.get_secondary();
     let opacity = |color: slint::Color, alpha| {
@@ -610,15 +988,19 @@ fn apply_pending(ui: &Studio, state: &Rc<RefCell<State>>) {
     };
     ui.global::<Dropdown>().set_open(false);
     theme::apply(ui, &config, &assets, refresh);
-    ui.set_eq_image(eq_curve(ui, &config.dsp));
+    show_eq_curve(ui, &config.dsp);
     if !ui.get_running() {
         baseline(ui);
     }
     if theme_changed {
         ui.set_startup("".into());
     }
-    if let Ok(current) = state.try_borrow() {
-        current.refresh_presets(ui);
+    let presets = state
+        .try_borrow()
+        .ok()
+        .map(|current| current.presets_view(ui));
+    if let Some(presets) = presets {
+        preset_ui::render_presets(ui, &presets);
     }
     if let Ok(mut current) = state.try_borrow_mut() {
         if theme_changed {
@@ -730,6 +1112,38 @@ fn sync_tray_mute(
     }
 }
 
+/// Reintenta un callback cuyo `State` está prestado (p. ej. porque un setter
+/// de Slint ha reentrado) con retardo cero, hasta 10 veces; al rendirse deja
+/// una línea en el registro en vez de perder la acción en silencio.
+fn defer_state_callback<F>(
+    ui_weak: slint::Weak<Studio>,
+    state: Rc<RefCell<State>>,
+    run: F,
+    attempt: u32,
+) where
+    F: Fn(&mut State, &Studio) + 'static,
+{
+    let weak = ui_weak.clone();
+    let state2 = state.clone();
+    Timer::single_shot(Duration::ZERO, move || {
+        let Some(ui) = weak.upgrade() else { return };
+        if let Ok(mut guard) = state2.try_borrow_mut() {
+            run(&mut guard, &ui);
+            return;
+        }
+        if attempt < 10 {
+            defer_state_callback(ui_weak, state, run, attempt + 1);
+            return;
+        }
+        let message = "Callback descartado tras 10 reintentos: estado ocupado";
+        if let Ok(current) = state.try_borrow() {
+            crate::diagnostics::log(&current.path, message);
+        } else if let Ok(path) = crate::config::settings_path() {
+            crate::diagnostics::log(&path, message);
+        }
+    });
+}
+
 fn save_nonblocking(state: &Rc<RefCell<State>>, ui: &Studio, log_path: &Path) -> bool {
     if let Ok(mut guard) = state.try_borrow_mut() {
         guard.save(ui);
@@ -811,6 +1225,16 @@ fn run_shutdown_steps(
 
 #[cfg(windows)]
 fn perform_shutdown(ui: &Studio, state: &Rc<RefCell<State>>, log_path: &Path, timeout: Duration) {
+    if let Ok(mut current) = state.try_borrow_mut() {
+        if current.config.music.pending_restore {
+            music_ui::cancel_running_check();
+            music_ui::restore_on_close(&mut current);
+        } else {
+            // El archivo gestionado se mantiene al cerrar (salvo apagado del
+            // interruptor, que escribe solo la cabecera); ver flush_on_close.
+            music_ui::flush_on_close(&mut current);
+        }
+    }
     let log_for_timeout = log_path.to_path_buf();
     run_shutdown_steps(
         log_path,
@@ -848,6 +1272,7 @@ fn perform_shutdown(ui: &Studio, state: &Rc<RefCell<State>>, log_path: &Path, ti
 }
 
 fn attach(ui: &Studio, state: Rc<RefCell<State>>, timer: Rc<Timer>) {
+    music_ui::attach(ui, &state);
     #[cfg(not(windows))]
     let _ = &timer;
     let (params, log_path) = {
@@ -861,21 +1286,12 @@ fn attach(ui: &Studio, state: Rc<RefCell<State>>, timer: Rc<Timer>) {
             let state = state.clone();
             ui.$setter(move |$($arg),*| {
                 let Some($ui) = weak.upgrade() else { return; };
-                let Ok(mut guard) = state.try_borrow_mut() else {
-                    let weak = $ui.as_weak();
-                    let state = state.clone();
-                    Timer::single_shot(Duration::ZERO, move || {
-                        if let Some($ui) = weak.upgrade() {
-                            if let Ok(mut guard) = state.try_borrow_mut() {
-                                let $state = &mut *guard;
-                                $body
-                            }
-                        }
-                    });
+                let run = move |$state: &mut State, $ui: &Studio| $body;
+                if let Ok(mut guard) = state.try_borrow_mut() {
+                    run(&mut guard, &$ui);
                     return;
-                };
-                let $state = &mut *guard;
-                $body
+                }
+                defer_state_callback($ui.as_weak(), state.clone(), run, 0);
             });
         }};
     }
@@ -919,6 +1335,7 @@ fn attach(ui: &Studio, state: Rc<RefCell<State>>, timer: Rc<Timer>) {
                     let kind = ui.get_manage_kind();
                     ui.invoke_select_preset(kind, index as i32);
                 }
+                9 | 10 => ui.invoke_music_action(owner - 9, index as i32, 0.0, "".into()),
                 other => {
                     if let Ok(current) = state.try_borrow() {
                         crate::diagnostics::log(
@@ -996,7 +1413,7 @@ fn attach(ui: &Studio, state: Rc<RefCell<State>>, timer: Rc<Timer>) {
             .denoise_strength
             .store(state.config.dsp.denoise_strength.to_bits(), Relaxed);
         ui.set_denoise_percent(value);
-        state.mark_preset_modified(&ui, crate::presets::Kind::Mic);
+        state.mark_preset_modified(ui, crate::presets::Kind::Mic);
         state.touch();
     });
     callback!(on_dynamics_changed, |state, ui, index, value| {
@@ -1018,26 +1435,26 @@ fn attach(ui: &Studio, state: Rc<RefCell<State>>, timer: Rc<Timer>) {
             index as usize,
             [dsp.threshold, dsp.ratio, dsp.attack, dsp.release][index as usize],
         );
-        state.mark_preset_modified(&ui, crate::presets::Kind::Mic);
+        state.mark_preset_modified(ui, crate::presets::Kind::Mic);
         state.touch();
     });
     callback!(on_select_preset, |state, ui, kind, index| {
-        state.choose_preset(&ui, kind, index);
+        state.choose_preset(ui, kind, index);
     });
     callback!(on_manage_preset, |state, ui, kind| {
         ui.set_manage_kind(kind);
-        state.sync_manage_eq(&ui);
+        state.sync_manage_eq(ui);
         ui.set_manage_name("".into());
         ui.set_manage_message("".into());
         ui.set_manage_pending(0);
-        state.refresh_presets(&ui);
+        state.refresh_presets(ui);
         ui.set_show_presets(true);
         ui.global::<Navigation>().set_view(2);
     });
     callback!(on_preset_action, |state, ui, action, confirmed| {
         ui.set_manage_pending(0);
         ui.set_manage_message("".into());
-        match state.preset_action(&ui, action, confirmed) {
+        match state.preset_action(ui, action, confirmed) {
             Ok(()) if ui.get_manage_pending() == 0 => {
                 ui.set_manage_message("Operación completada.".into())
             }
@@ -1046,7 +1463,7 @@ fn attach(ui: &Studio, state: Rc<RefCell<State>>, timer: Rc<Timer>) {
         }
     });
     callback!(on_extra_changed, |state, ui, index, value| {
-        state.edit_extra(&ui, index, value);
+        state.edit_extra(ui, index, value);
     });
     callback!(on_gain_changed, |state, ui, value| {
         state.config.dsp.gain = value.clamp(0.0, 20.0);
@@ -1059,7 +1476,7 @@ fn attach(ui: &Studio, state: Rc<RefCell<State>>, timer: Rc<Timer>) {
             "GAIN"
         };
         state.feedback(format!("> {label}: {:+.1} dB", state.config.dsp.gain));
-        state.mark_preset_modified(&ui, crate::presets::Kind::Mic);
+        state.mark_preset_modified(ui, crate::presets::Kind::Mic);
         state.touch();
     });
 
@@ -1080,7 +1497,7 @@ fn attach(ui: &Studio, state: Rc<RefCell<State>>, timer: Rc<Timer>) {
         };
         let threshold = settings.gate_open;
         state.feedback(format!("> {label}: {threshold:.0} dB"));
-        state.mark_preset_modified(&ui, crate::presets::Kind::Mic);
+        state.mark_preset_modified(ui, crate::presets::Kind::Mic);
         state.touch();
     });
 
@@ -1090,7 +1507,7 @@ fn attach(ui: &Studio, state: Rc<RefCell<State>>, timer: Rc<Timer>) {
             state.params.set_band(index as usize, *band);
             let values = ui.get_band_values();
             slint::Model::set_row_data(&values, index as usize, *band);
-            ui.set_eq_image(eq_curve(&ui, &state.config.dsp));
+            show_eq_curve(ui, &state.config.dsp);
             let label = if ui.get_theme_index() == 1 {
                 ["BASS", "LOW", "MID", "PRES", "HIGH"][index as usize]
             } else {
@@ -1100,7 +1517,21 @@ fn attach(ui: &Studio, state: Rc<RefCell<State>>, timer: Rc<Timer>) {
                 "> {label} {:.0} Hz: {value:+.1} dB",
                 state.config.dsp.eq_hz[index as usize]
             ));
-            state.mark_preset_modified(&ui, crate::presets::Kind::Eq);
+            state.mark_preset_modified(ui, crate::presets::Kind::Eq);
+            state.touch();
+        }
+    });
+
+    callback!(on_eq_flat, |state, ui| {
+        if state.config.dsp.eq_gain.iter().any(|gain| *gain != 0.0) {
+            state.config.dsp.eq_gain = [0.0; 5];
+            for (index, gain) in state.config.dsp.eq_gain.into_iter().enumerate() {
+                state.params.set_band(index, gain);
+            }
+            ui.set_band_values(model(state.config.dsp.eq_gain.to_vec()));
+            show_eq_curve(ui, &state.config.dsp);
+            state.feedback("> EQ: curva plana".into());
+            state.mark_preset_modified(ui, crate::presets::Kind::Eq);
             state.touch();
         }
     });
@@ -1109,15 +1540,43 @@ fn attach(ui: &Studio, state: Rc<RefCell<State>>, timer: Rc<Timer>) {
         if let Some(enabled) = state.config.dsp.enabled.get_mut(index as usize) {
             *enabled = value;
             state.params.set_stage(index as usize, value);
-            eq_display(&ui, &state.config.dsp);
+            eq_display(ui, &state.config.dsp);
             state.touch();
         }
     });
     callback!(on_device_changed, |state, ui, group, index| {
-        state.change_device(&ui, group, index);
+        state.change_device(ui, group, index);
     });
-    callback!(on_refresh_devices, |state, ui| {
-        state.refresh(&ui);
+    #[cfg(windows)]
+    {
+        callback!(on_refresh_devices, |state, ui| {
+            state.refresh_devices(ui);
+            music_ui::reactivate_state(ui, state);
+        });
+        callback!(on_devices_enumerated, |state, ui| {
+            if let Some(scan) = state.device_scan.take() {
+                ui.set_refreshing_devices(false);
+                if let Ok(report) = scan.try_recv() {
+                    state.apply_device_scan(ui, report, false);
+                }
+            }
+        });
+        callback!(on_open_sound, |_state, ui| {
+            if let Err(error) = crate::cable::open_sound() {
+                ui.set_status(error.into());
+            }
+        });
+        callback!(on_copy_cable_report, |state, ui| {
+            let result = native::copy_text(&state.cable_report);
+            ui.set_status(match result {
+                Ok(()) => "Diagnóstico copiado.".into(),
+                Err(error) => format!("No se pudo copiar el diagnóstico. {error}").into(),
+            });
+        });
+    }
+    callback!(on_change_output_filter, |state, ui, all| {
+        ui.set_show_all_outputs(all);
+        state.show_outputs(ui);
     });
     callback!(on_change_config_open, |state, ui, enabled| {
         state.config.config_open = enabled;
@@ -1180,8 +1639,23 @@ fn attach(ui: &Studio, state: Rc<RefCell<State>>, timer: Rc<Timer>) {
         state.touch();
     });
     callback!(on_toggle_engine, |state, ui| {
-        state.toggle_engine(&ui);
+        state.toggle_engine(ui);
     });
+    #[cfg(windows)]
+    callback!(on_probe_output, |state, ui| {
+        state.probe_output(ui);
+    });
+    #[cfg(windows)]
+    callback!(on_repair, |state, ui| {
+        state.repair(ui);
+    });
+    #[cfg(not(windows))]
+    {
+        let _ = &ui;
+        let _ = &state;
+        ui.on_probe_output(|| {});
+        ui.on_repair(|| {});
+    }
     {
         let weak = ui.as_weak();
         let state = state.clone();
@@ -1456,6 +1930,7 @@ fn attach(ui: &Studio, state: Rc<RefCell<State>>, timer: Rc<Timer>) {
     {
         let restore_state = state.clone();
         let restore_timer = Rc::downgrade(&timer);
+        let restore_ui = ui.as_weak();
         ui.on_restore_tray(move || {
             let Ok(mut state) = restore_state.try_borrow_mut() else {
                 return;
@@ -1465,7 +1940,12 @@ fn attach(ui: &Studio, state: Rc<RefCell<State>>, timer: Rc<Timer>) {
                 let _ = desktop.set_tray(false);
             }
             if let Some(timer) = restore_timer.upgrade() {
-                timer.restart();
+                if !timer.running() {
+                    timer.restart();
+                    if let Some(ui) = restore_ui.upgrade() {
+                        invalidate_restored_window(&ui);
+                    }
+                }
             }
         });
         let close_state = state.clone();
@@ -1532,11 +2012,28 @@ fn attach(ui: &Studio, state: Rc<RefCell<State>>, timer: Rc<Timer>) {
     }
 }
 
-pub fn run(path: PathBuf, minimized_start: bool) -> Result<(), Box<dyn std::error::Error>> {
-    slint::BackendSelector::new()
-        .backend_name("winit".into())
-        .renderer_name("software".into())
-        .select()?;
+fn invalidate_restored_window(ui: &Studio) {
+    ui.set_repaint_window(!ui.get_repaint_window());
+    ui.window().request_redraw();
+}
+
+pub fn run(
+    path: PathBuf,
+    minimized_start: bool,
+    autostart: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let backend = i_slint_backend_winit::Backend::builder()
+        .with_renderer_name("software")
+        .with_window_attributes_hook(|attributes| {
+            if cfg!(windows) {
+                // Slint 1.13 enables native transparency even for opaque Window backgrounds.
+                attributes.with_transparent(false)
+            } else {
+                attributes
+            }
+        })
+        .build()?;
+    slint::platform::set_platform(Box::new(backend))?;
     let ui = Studio::new()?;
     #[cfg(windows)]
     {
@@ -1633,8 +2130,13 @@ pub fn run(path: PathBuf, minimized_start: bool) -> Result<(), Box<dyn std::erro
         assets,
         params,
         devices: audio::Devices::default(),
+        #[cfg(windows)]
+        device_scan: None,
+        #[cfg(windows)]
+        cable_report: String::new(),
         dirty: None,
         writable: warning.is_none(),
+        music_dirty: false,
         boot,
         feedback: None,
         minimized: false,
@@ -1655,11 +2157,16 @@ pub fn run(path: PathBuf, minimized_start: bool) -> Result<(), Box<dyn std::erro
         #[cfg(windows)]
         scope: Scope::new(),
     }));
-    state.borrow_mut().refresh(&ui);
-    let autostart = state.borrow().config.start_with_windows;
-    ui.set_start_with_windows(autostart);
     #[cfg(windows)]
-    if let Err(error) = crate::diagnostics::set_autostart(autostart) {
+    state
+        .borrow_mut()
+        .apply_device_scan(&ui, enumerate_devices(), true);
+    #[cfg(not(windows))]
+    ui.set_status("Vista de interfaz. WASAPI y VB-CABLE requieren Windows.".into());
+    let start_with_windows = state.borrow().config.start_with_windows;
+    ui.set_start_with_windows(start_with_windows);
+    #[cfg(windows)]
+    if let Err(error) = crate::diagnostics::set_autostart(start_with_windows) {
         crate::diagnostics::log(&state.borrow().path, &error.to_string());
         ui.set_start_with_windows(false);
         ui.set_status(format!("No se pudo sincronizar el inicio con Windows. {error}").into());
@@ -1668,7 +2175,14 @@ pub fn run(path: PathBuf, minimized_start: bool) -> Result<(), Box<dyn std::erro
     #[cfg(windows)]
     if ui.get_auto_start_audio() {
         let mut state = state.borrow_mut();
-        if !state.start_engine(&ui, true) {
+        if state.start_engine(&ui, true) {
+            // One short real test on the very first launch; never continuous.
+            if !state.config.audio.first_probe_done {
+                state.config.audio.first_probe_done = true;
+                state.touch();
+                state.probe_output(&ui);
+            }
+        } else {
             state.schedule_retry(&ui);
         }
     }
@@ -1687,14 +2201,48 @@ pub fn run(path: PathBuf, minimized_start: bool) -> Result<(), Box<dyn std::erro
     attach(&ui, state.clone(), timer.clone());
 
     let resume = Rc::downgrade(&timer);
-    ui.window().on_winit_window_event(move |window, _| {
+    let refresh = ui.as_weak();
+    let music_state = state.clone();
+    let mut activated = minimized_start;
+    ui.window().on_winit_window_event(move |window, event| {
+        if matches!(
+            event,
+            i_slint_backend_winit::winit::event::WindowEvent::Focused(true)
+        ) && std::mem::replace(&mut activated, true)
+        {
+            let weak = refresh.clone();
+            Timer::single_shot(Duration::ZERO, move || {
+                if let Some(ui) = weak.upgrade() {
+                    ui.invoke_refresh_devices();
+                }
+            });
+        }
+        if matches!(
+            event,
+            i_slint_backend_winit::winit::event::WindowEvent::Focused(true)
+        ) {
+            let weak = refresh.clone();
+            let state = music_state.clone();
+            Timer::single_shot(Duration::ZERO, move || {
+                if let Some(ui) = weak.upgrade() {
+                    music_ui::reactivate(&ui, &state);
+                }
+            });
+        }
         if let Some(timer) = resume.upgrade() {
             if !timer.running()
+                && window.is_visible()
                 && window
                     .with_winit_window(|w| w.is_minimized() == Some(false))
                     .unwrap_or(false)
             {
                 timer.restart();
+                let weak = refresh.clone();
+                Timer::single_shot(Duration::ZERO, move || {
+                    if let Some(ui) = weak.upgrade() {
+                        invalidate_restored_window(&ui);
+                    }
+                });
             }
         }
         i_slint_backend_winit::EventResult::Propagate
@@ -1777,7 +2325,7 @@ pub fn run(path: PathBuf, minimized_start: bool) -> Result<(), Box<dyn std::erro
         let hidden = {
             let mut state = state.borrow_mut();
             let hidden = minimized_start
-                && state.config.minimize_to_tray
+                && (autostart || state.config.minimize_to_tray)
                 && state
                     .desktop
                     .as_mut()
@@ -1805,7 +2353,7 @@ pub fn run(path: PathBuf, minimized_start: bool) -> Result<(), Box<dyn std::erro
     };
     #[cfg(not(windows))]
     let result = {
-        let _ = minimized_start;
+        let _ = (minimized_start, autostart);
         ui.run()
     };
     #[cfg(windows)]
@@ -1847,7 +2395,7 @@ mod tests {
         ui.set_band_values(model(settings.dsp.eq_gain.to_vec()));
         ui.set_dynamics(model(vec![-16.0, 3.0, 8.0, 120.0]));
         ui.set_mic_extra(slint::ModelRc::from([80.0, -62.0, 2.0, -1.0]));
-        ui.set_has_cable(true);
+        ui.set_output_valid(true);
         ui.set_running(true);
         ui.set_latency("≈38 ms".into());
         eq_display(&ui, &settings.dsp);
@@ -1876,6 +2424,7 @@ mod tests {
                 settings.variant = variant;
                 theme::apply(&ui, &settings, Path::new("."), true);
                 wave.trails = [[0.41; 96], [0.55; 96], [0.45; 96]];
+                wave.scope_tick = 0;
                 render_signal(
                     &ui,
                     dsp::Snapshot {
@@ -1933,7 +2482,7 @@ mod tests {
         window.set_size(size);
         ui.show().unwrap();
         ui.set_status("Vista de prueba del renderer por software.".into());
-        ui.set_has_cable(true);
+        ui.set_output_valid(true);
         ui.set_inputs(strings(["Micrófono USB"]));
         ui.set_cables(strings(["CABLE Input (VB-Audio)"]));
         ui.set_headphones(strings(["Sin monitor", "Audífonos"]));
@@ -1989,7 +2538,12 @@ mod tests {
                                 wave: std::array::from_fn(|i| 0.35 * (i as f32 * 0.08).sin()),
                             };
                             ui.set_clipped(sample.clipped);
+                            scope.scope_tick = 0;
                             render_signal(&ui, sample, &mut scope);
+                            if theme_id == 2 {
+                                assert_eq!(ui.get_input_meter(), 17.0 / 24.0);
+                                assert_eq!(ui.get_output_meter(), 6.0 / 7.0);
+                            }
                             let energy = if muted { 0.0 } else { 6.0 / 7.0 };
                             assert!((ui.get_visual_energy() - energy).abs() < f32::EPSILON);
                             slint::platform::update_timers_and_animations();
@@ -2059,8 +2613,13 @@ mod tests {
             assets: PathBuf::from(env!("CARGO_MANIFEST_DIR")),
             params,
             devices: audio::Devices::default(),
+            #[cfg(windows)]
+            device_scan: None,
+            #[cfg(windows)]
+            cable_report: String::new(),
             dirty: None,
             writable: false,
+            music_dirty: false,
             boot: None,
             feedback: None,
             minimized: false,
@@ -2287,13 +2846,210 @@ mod tests {
         ui.hide().unwrap();
     }
 
+    /// Regresión del crash al pulsar «Comprobar»: el manejador retenía
+    /// `borrow_mut()` y `start_check` volvía a pedir el mismo `RefCell`.
+    /// Invoca la acción 10 y cada callback declarado en `app.slint`
+    /// (la lista se genera del propio fichero: un callback nuevo sin brazo
+    /// aquí hace fallar el test).
+    #[test]
+    fn comprobar_y_cada_callback_sobreviven_a_la_reentrada() {
+        #[cfg(windows)]
+        let apo_file = crate::music::config_dir().map(|dir| dir.join("micforge_music.txt"));
+        #[cfg(windows)]
+        let apo_before = apo_file.as_ref().and_then(|file| std::fs::read(file).ok());
+        let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+        slint::platform::set_platform(Box::new(Headless(window.clone()))).unwrap();
+        window.set_size(PhysicalSize::new(960, 620));
+        let ui = Studio::new().unwrap();
+        let state = test_state(&ui);
+        {
+            let mut app = state.borrow_mut();
+            app.config.music.follow_default = false;
+            app.config.music.device_command.clear();
+            app.config.music.device.clear();
+        }
+        attach(&ui, state.clone(), Rc::new(Timer::default()));
+        ui.show().unwrap();
+        ui.set_config_open(true);
+        ui.set_music_open(true);
+        let pump = slint::platform::update_timers_and_animations;
+        // «Comprobar» sin Device válido: antes paniqueaba aquí con
+        // «RefCell already mutably borrowed» (music_ui.rs:459).
+        ui.invoke_music_action(10, 0, 0., "".into());
+        pump();
+        assert!(!ui.get_music_view().checking);
+        // «Solución de problemas» alterna en cualquier estado.
+        ui.invoke_music_action(14, 0, 0., "".into());
+        pump();
+        let abierto = ui.get_music_view().troubleshooting;
+        ui.invoke_music_action(16, 0, 0., "".into());
+        pump();
+        assert_eq!(ui.get_music_view().troubleshooting, !abierto);
+        ui.invoke_music_action(16, 0, 0., "".into());
+        pump();
+        assert_eq!(ui.get_music_view().troubleshooting, abierto);
+        for (action, index, value, text) in [
+            (3, 0, 1., ""),
+            (1, 1, 0., ""),
+            (4, 0, 3., ""),
+            (5, 0, 0., ""),
+            (5, 0, 1., ""),
+            (6, 0, 0., ""),
+            (7, 0, -3., ""),
+            (15, 1, 2., ""),
+            (8, 0, 0., ""),
+            (17, 0, 0., ""),
+            (0, 0, 0., ""),
+            (2, 0, 0., "Device: falso"),
+            (12, 0, 1., ""),
+            (9, 0, 0., ""),  // «Configurar» solo arma la confirmación.
+            (18, 0, 0., ""), // «Aplicar» escribe el gestionado real; se restaura abajo.
+            (22, 0, 0., ""), // Cancelar sin comprobación en curso.
+            (11, 0, 0., ""), // Restaurar sin pendiente: solo refresca.
+        ] {
+            ui.invoke_music_action(action, index, value, text.into());
+            pump();
+        }
+        // 13, 19, 20 y 21 abren navegador, portapapeles o Explorer: fuera del test.
+        let slint_src =
+            std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/ui/app.slint"))
+                .unwrap();
+        let mut names = Vec::new();
+        let mut en_studio = false;
+        for line in slint_src.lines() {
+            if line.starts_with("export component Studio") {
+                en_studio = true;
+            }
+            if en_studio {
+                if let Some(rest) = line.trim().strip_prefix("callback ") {
+                    names.push(rest.split('(').next().unwrap().trim().to_owned());
+                }
+            }
+        }
+        assert!(names.len() >= 30, "callbacks parseados: {}", names.len());
+        let mut skipped = Vec::new();
+        let mut quit = false;
+        for name in &names {
+            match name.as_str() {
+                "music-action" => {} // ejercido arriba acción a acción
+                "dropdown-picked" => ui.invoke_dropdown_picked(99, 0),
+                "nav-back" => ui.invoke_nav_back(),
+                "theme-changed" => {
+                    ui.invoke_theme_changed(0);
+                    apply_pending(&ui, &state);
+                }
+                "variant-changed" => {
+                    ui.invoke_variant_changed(0);
+                    apply_pending(&ui, &state);
+                }
+                "accent-changed" => {
+                    ui.invoke_accent_changed(0);
+                    apply_pending(&ui, &state);
+                }
+                "gain-changed" => ui.invoke_gain_changed(5.),
+                "denoise-changed" => ui.invoke_denoise_changed(50.),
+                "gate-changed" => ui.invoke_gate_changed(-40.),
+                "band-changed" => ui.invoke_band_changed(1, 1.),
+                "eq-flat" => ui.invoke_eq_flat(),
+                "stage-changed" => ui.invoke_stage_changed(1, true),
+                "device-changed" => ui.invoke_device_changed(0, 0),
+                "toggle-monitor" => ui.invoke_toggle_monitor(),
+                "toggle-mute" => ui.invoke_toggle_mute(),
+                "set-muted" => ui.invoke_set_muted(true, "test".into()),
+                "toggle-engine" => ui.invoke_toggle_engine(),
+                "probe-output" => ui.invoke_probe_output(),
+                "repair" => ui.invoke_repair(),
+                "change-auto-start" => ui.invoke_change_auto_start(true),
+                "change-start-with-windows" => ui.invoke_change_start_with_windows(true),
+                "change-close-to-tray" => ui.invoke_change_close_to_tray(true),
+                "change-tray" => ui.invoke_change_tray(true),
+                "change-hotkey" => ui.invoke_change_hotkey(false),
+                "restore-tray" => ui.invoke_restore_tray(),
+                "taskbar-created" => ui.invoke_taskbar_created(),
+                "refresh-devices" => ui.invoke_refresh_devices(),
+                "devices-enumerated" => ui.invoke_devices_enumerated(),
+                "change-output-filter" => ui.invoke_change_output_filter(true),
+                "open-sound" => skipped.push(name.clone()),
+                "copy-cable-report" => ui.invoke_copy_cable_report(),
+                "open-guide" => skipped.push(name.clone()),
+                "close-install" => ui.invoke_close_install(),
+                "reboot-now" => skipped.push(name.clone()),
+                "start-auto-setup" => ui.invoke_start_auto_setup(),
+                "confirm-eapo-manual" => ui.invoke_confirm_eapo_manual(),
+                "cancel-auto-reboot" => ui.invoke_cancel_auto_reboot(),
+                "close-setup-wizard" => ui.invoke_close_setup_wizard(),
+                "open-sound-panel" => ui.invoke_open_sound_panel(),
+                "uninstall-cable" => skipped.push(name.clone()),
+                "measure" => ui.invoke_measure(),
+                "dynamics-changed" => ui.invoke_dynamics_changed(0, -20.),
+                "extra-changed" => ui.invoke_extra_changed(0, 100.),
+                "select-preset" => ui.invoke_select_preset(0, 0),
+                "manage-preset" => ui.invoke_manage_preset(0),
+                "preset-action" => ui.invoke_preset_action(6, false),
+                "test-cyber" => ui.invoke_test_cyber(),
+                "change-config-open" => ui.invoke_change_config_open(true),
+                "request-quit" => quit = true, // diferido: cerraría el bucle
+                other => panic!("callback sin brazo en el test de regresión: {other}"),
+            }
+            pump();
+        }
+        assert_eq!(
+            skipped,
+            ["open-sound", "open-guide", "reboot-now", "uninstall-cable"],
+            "solo estos cuatro no se invocan (abren paneles del sistema o bloquean)"
+        );
+        #[cfg(windows)]
+        if let (Some(file), Some(bytes)) = (&apo_file, &apo_before) {
+            let _ = std::fs::write(file, bytes);
+        }
+        assert!(quit);
+        ui.invoke_request_quit();
+    }
+
+    /// Callbacks que abren cosas externas (navegador, Explorer, Device
+    /// Selector, panel de sonido, portapapeles). Ignorado por defecto
+    /// porque abre aplicaciones en el escritorio; ejecutar a mano con
+    /// `cargo test -- --ignored callbacks_externos`.
+    #[test]
+    #[ignore = "abre aplicaciones externas; ejecutar manualmente"]
+    fn callbacks_externos_no_panican() {
+        let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+        slint::platform::set_platform(Box::new(Headless(window.clone()))).unwrap();
+        window.set_size(PhysicalSize::new(960, 620));
+        let ui = Studio::new().unwrap();
+        let state = test_state(&ui);
+        attach(&ui, state.clone(), Rc::new(Timer::default()));
+        ui.show().unwrap();
+        ui.set_config_open(true);
+        ui.set_music_open(true);
+        let pump = slint::platform::update_timers_and_animations;
+        // Reentrada: con el estado prestado, el callback de sonido queda
+        // diferido y se aplica al soltar (no debe panicar).
+        {
+            let _guard = state.borrow_mut();
+            ui.invoke_open_sound();
+        }
+        pump();
+        for action in [13, 21, 20, 19] {
+            ui.invoke_music_action(action, 0, 0., "".into());
+            pump();
+        }
+        ui.invoke_copy_cable_report();
+        pump();
+        ui.invoke_open_guide();
+        pump();
+        ui.invoke_uninstall_cable();
+        pump();
+        ui.hide().unwrap();
+    }
+
     #[test]
     fn renders_compact_hud_at_target_sizes() {
         let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
         slint::platform::set_platform(Box::new(Headless(window.clone()))).unwrap();
         let ui = Studio::new().unwrap();
         ui.show().unwrap();
-        ui.set_has_cable(true);
+        ui.set_output_valid(true);
         ui.set_running(true);
         ui.set_config_open(false);
         ui.set_inputs(strings(["Micrófono USB"]));
@@ -2475,7 +3231,14 @@ mod tests {
         {
             let mut guard = state.borrow_mut();
             guard.devices.inputs = vec!["Mic A".into(), "Mic B".into()];
-            guard.devices.cables = vec!["Cable A".into(), "Cable B".into()];
+            guard.devices.cables = vec![
+                "CABLE Input (VB-Audio Virtual Cable)".into(),
+                "CABLE-B Input (VB-Audio Virtual Cable)".into(),
+            ];
+            guard.devices.captures = vec![
+                "CABLE Output (VB-Audio Virtual Cable)".into(),
+                "CABLE-B Output (VB-Audio Virtual Cable)".into(),
+            ];
             guard.devices.monitors = vec!["Sin monitor".into(), "Aud A".into(), "Aud B".into()];
         }
         attach(&ui, state.clone(), Rc::new(Timer::default()));
@@ -2873,6 +3636,95 @@ mod tests {
         ui.hide().unwrap();
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn captures_cable_notices_and_allows_a_selected_alternate_output() {
+        use crate::cable::{CableState, Report};
+        use std::io::Write;
+
+        let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+        slint::platform::set_platform(Box::new(Headless(window.clone()))).unwrap();
+        let size = PhysicalSize::new(960, 900);
+        window.set_size(size);
+        let ui = Studio::new().unwrap();
+        ui.show().unwrap();
+        ui.set_config_open(true);
+        let state = test_state(&ui);
+        attach(&ui, state.clone(), Rc::new(Timer::default()));
+        let output = std::env::var_os("MICFORGE_TEST_PREVIEW_DIR").map(PathBuf::from);
+        let mut pixels = vec![Rgb8Pixel::default(); size.width as usize * size.height as usize];
+        for (theme, name) in ["aura", "cyberpunk", "gamer"].into_iter().enumerate() {
+            theme::apply(
+                &ui,
+                &config::Config {
+                    theme,
+                    ..Default::default()
+                },
+                Path::new(env!("CARGO_MANIFEST_DIR")),
+                true,
+            );
+            state.borrow_mut().config.audio.cable.clear();
+            state.borrow().show_outputs(&ui);
+            for (case, cable_state) in [
+                ("disabled", CableState::DisabledOrHidden),
+                ("missing", CableState::Missing),
+                ("unknown", CableState::Unknown("prueba".into())),
+                ("capture-missing", CableState::Ready),
+                ("alternate", CableState::DisabledOrHidden),
+            ] {
+                let ready = cable_state == CableState::Ready;
+                state.borrow_mut().apply_device_scan(
+                    &ui,
+                    (
+                        Ok(audio::Devices {
+                            cables: if ready {
+                                vec!["CABLE Input".into()]
+                            } else {
+                                vec![]
+                            },
+                            inputs: vec!["Micrófono".into()],
+                            monitors: vec!["Ruta alternativa".into()],
+                            ..Default::default()
+                        }),
+                        Report {
+                            state: cable_state,
+                            missing_capture: ready,
+                            details: case.into(),
+                        },
+                    ),
+                    false,
+                );
+                assert_eq!(ui.get_output_valid(), ready);
+                assert_eq!(ui.get_missing_capture(), ready);
+                if case == "alternate" {
+                    ui.invoke_change_output_filter(true);
+                    ui.invoke_device_changed(1, 0);
+                    assert!(ui.get_output_valid() && ui.get_unrecognized_output());
+                    ui.invoke_change_output_filter(false);
+                    assert!(ui.get_output_valid());
+                    assert_eq!(ui.get_cables().row_count(), 1);
+                }
+                slint::platform::update_timers_and_animations();
+                assert!(window.draw_if_needed(|renderer| {
+                    renderer.render(&mut pixels, size.width as usize);
+                }));
+                flush_dropdown();
+                window.draw_if_needed(|renderer| {
+                    renderer.render(&mut pixels, size.width as usize);
+                });
+                if let Some(dir) = &output {
+                    let path = dir.join(format!("cable-{name}-{case}.ppm"));
+                    let mut file = std::io::BufWriter::new(std::fs::File::create(path).unwrap());
+                    writeln!(file, "P6\n{} {}\n255", size.width, size.height).unwrap();
+                    for &Rgb8Pixel { r, g, b } in &pixels {
+                        file.write_all(&[r, g, b]).unwrap();
+                    }
+                }
+            }
+        }
+        ui.hide().unwrap();
+    }
+
     #[test]
     fn theme_change_after_three_failed_retries_is_not_applied() {
         let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
@@ -3052,6 +3904,405 @@ mod tests {
                 for &Rgb8Pixel { r, g, b } in &pixels {
                     file.write_all(&[r, g, b]).unwrap();
                 }
+            }
+        }
+        ui.hide().unwrap();
+    }
+
+    /// Capturas A/B de las perillas: 7 combos x 2 tamaños x 5 estados.
+    /// MICFORGE_TEST_PREVIEW_DIR/knob contiene los PPM.
+    #[test]
+    fn captures_knob_states_in_seven_variants() {
+        let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+        slint::platform::set_platform(Box::new(Headless(window.clone()))).unwrap();
+        let ui = Studio::new().unwrap();
+        ui.show().unwrap();
+        let Some(dir) = std::env::var_os("MICFORGE_TEST_PREVIEW_DIR")
+            .map(PathBuf::from)
+            .map(|dir| dir.join("knob"))
+        else {
+            ui.hide().unwrap();
+            return;
+        };
+        std::fs::create_dir_all(&dir).unwrap();
+        let assets = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let cases = [
+            ("aura-pizarra", 0usize, 0usize),
+            ("aura-calido", 0, 1),
+            ("cyber-night-city", 1, 0),
+            ("cyber-edgerunners", 1, 1),
+            ("aero-volt", 2, 0),
+            ("aero-matrix", 2, 1),
+            ("aero-rojo", 2, 2),
+        ];
+        let states = [
+            ("normal", -1),
+            ("hover", 0),
+            ("pressed", 1),
+            ("focus", 2),
+            ("disabled", 3),
+        ];
+        use std::io::Write as _;
+        for (name, theme_id, variant) in cases {
+            let config = config::Config {
+                theme: theme_id,
+                variant,
+                accent: 0,
+                ..Default::default()
+            };
+            theme::apply(&ui, &config, assets, true);
+            for (width, height) in [(960u32, 620u32), (1093, 614)] {
+                let size = PhysicalSize::new(width, height);
+                window.set_size(size);
+                for (state_name, state) in states {
+                    ui.global::<crate::TestState>().set_knob_state(state);
+                    slint::platform::update_timers_and_animations();
+                    let mut pixels = vec![Rgb8Pixel::default(); width as usize * height as usize];
+                    assert!(window.draw_if_needed(|renderer| {
+                        renderer.render(&mut pixels, width as usize);
+                    }));
+                    let path = dir.join(format!("knob-{name}-{state_name}-{width}x{height}.ppm"));
+                    let mut file = std::io::BufWriter::new(std::fs::File::create(path).unwrap());
+                    writeln!(file, "P6\n{width} {height}\n255").unwrap();
+                    for &Rgb8Pixel { r, g, b } in &pixels {
+                        file.write_all(&[r, g, b]).unwrap();
+                    }
+                }
+            }
+        }
+        ui.global::<crate::TestState>().set_knob_state(-1);
+        ui.hide().unwrap();
+    }
+
+    #[test]
+    fn captures_advanced_music_in_seven_variants() {
+        use std::io::Write;
+        let Some(dir) = std::env::var_os("MICFORGE_MUSIC_PREVIEW_DIR").map(PathBuf::from) else {
+            return;
+        };
+        std::fs::create_dir_all(&dir).unwrap();
+        let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+        slint::platform::set_platform(Box::new(Headless(window.clone()))).unwrap();
+        let size = PhysicalSize::new(960, 620);
+        window.set_size(size);
+        let ui = Studio::new().unwrap();
+        let state = test_state(&ui);
+        {
+            let mut app = state.borrow_mut();
+            app.devices
+                .monitors
+                .push("Altavoces (Realtek(R) Audio)".into());
+            app.config.music.device = app.devices.monitors[0].clone();
+            app.config.music.profile = 4;
+            app.config.music.gain = crate::music::PROFILES[4].1;
+        }
+        attach(&ui, state, Rc::new(Timer::default()));
+        ui.show().unwrap();
+        ui.set_config_open(true);
+        ui.set_music_open(true);
+        ui.invoke_music_action(14, 0, 0., "".into());
+        slint::platform::update_timers_and_animations();
+        assert_eq!(ui.get_music_view().values.row_count(), 10);
+        for (name, id, variant) in [
+            ("aura-pizarra", 0, 0),
+            ("aura-calido", 0, 1),
+            ("night-city", 1, 0),
+            ("edgerunners", 1, 1),
+            ("gamer-rgb", 2, 0),
+            ("gamer-matrix", 2, 1),
+            ("gamer-sangre", 2, 2),
+        ] {
+            let cfg = config::Config {
+                theme: id,
+                variant,
+                ..Default::default()
+            };
+            theme::apply(&ui, &cfg, Path::new(env!("CARGO_MANIFEST_DIR")), false);
+            slint::platform::update_timers_and_animations();
+            let mut pixels = vec![Rgb8Pixel::default(); 960 * 620];
+            assert!(window.draw_if_needed(|renderer| {
+                renderer.render(&mut pixels, 960);
+            }));
+            let mut file = std::io::BufWriter::new(
+                std::fs::File::create(dir.join(format!("{name}.ppm"))).unwrap(),
+            );
+            writeln!(file, "P6\n960 620\n255").unwrap();
+            for Rgb8Pixel { r, g, b } in pixels {
+                file.write_all(&[r, g, b]).unwrap();
+            }
+        }
+        ui.hide().unwrap();
+    }
+
+    #[test]
+    fn captures_music_states_in_seven_variants() {
+        use std::io::Write;
+        let Some(dir) = std::env::var_os("MICFORGE_MUSIC_STATES_DIR").map(PathBuf::from) else {
+            return;
+        };
+        std::fs::create_dir_all(&dir).unwrap();
+        let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+        slint::platform::set_platform(Box::new(Headless(window.clone()))).unwrap();
+        let size = PhysicalSize::new(960, 620);
+        window.set_size(size);
+        let ui = Studio::new().unwrap();
+        let state = test_state(&ui);
+        {
+            let mut app = state.borrow_mut();
+            app.devices
+                .monitors
+                .push("razer Auriculares (2- Realtek(R) Audio)".into());
+            app.devices
+                .monitors
+                .push("Altavoces (2- Realtek(R) Audio)".into());
+            app.devices
+                .monitors
+                .push("CABLE Input (VB-Audio Virtual Cable)".into());
+            let first = app.devices.monitors[0].clone();
+            let music = &mut app.config.music;
+            music.device = first;
+            music.device_command = "Device: {32aca51c-4f63-4a50-9b73-195882c87407}".into();
+            music.profile = 1;
+            music.gain = crate::music::PROFILES[1].1;
+        }
+        attach(&ui, state.clone(), Rc::new(Timer::default()));
+        ui.show().unwrap();
+        ui.set_config_open(true);
+        ui.set_music_open(true);
+        let scenarios = [
+            "0-instalar",
+            "1-sin-permiso",
+            "2-sin-include",
+            "3-include-fuera",
+            "4-sin-device",
+            "5-sin-registro",
+            "6-sin-aplicar",
+            "7-configurado",
+            "8-comprobado",
+            "9-pregunta",
+            "10-restaurar",
+            "11-aviso-entrada",
+            "12-comprobando",
+        ];
+        for (scenario, label) in scenarios.into_iter().enumerate() {
+            {
+                let mut app = state.borrow_mut();
+                app.config.music.pending_restore = scenario == 10;
+                app.config.music.device_command = if scenario == 4 {
+                    String::new()
+                } else {
+                    "Device: {32aca51c-4f63-4a50-9b73-195882c87407}".into()
+                };
+            }
+            music_ui::preview(&ui, &state.borrow(), scenario);
+            slint::platform::update_timers_and_animations();
+            for (name, id, variant) in [
+                ("aura-pizarra", 0, 0),
+                ("aura-calido", 0, 1),
+                ("night-city", 1, 0),
+                ("edgerunners", 1, 1),
+                ("gamer-rgb", 2, 0),
+                ("gamer-matrix", 2, 1),
+                ("gamer-sangre", 2, 2),
+            ] {
+                let cfg = config::Config {
+                    theme: id,
+                    variant,
+                    ..Default::default()
+                };
+                theme::apply(&ui, &cfg, Path::new(env!("CARGO_MANIFEST_DIR")), false);
+                slint::platform::update_timers_and_animations();
+                let mut pixels = vec![Rgb8Pixel::default(); 960 * 620];
+                assert!(window.draw_if_needed(|renderer| {
+                    renderer.render(&mut pixels, 960);
+                }));
+                let mut file = std::io::BufWriter::new(
+                    std::fs::File::create(dir.join(format!("{label}-{name}.ppm"))).unwrap(),
+                );
+                writeln!(file, "P6\n960 620\n255").unwrap();
+                for Rgb8Pixel { r, g, b } in pixels {
+                    file.write_all(&[r, g, b]).unwrap();
+                }
+            }
+        }
+        ui.hide().unwrap();
+    }
+
+    #[test]
+    fn restored_window_is_opaque_and_repaints_the_entire_reused_buffer() {
+        let window = MinimalSoftwareWindow::new(RepaintBufferType::ReusedBuffer);
+        slint::platform::set_platform(Box::new(Headless(window.clone()))).unwrap();
+        let ui = Studio::new().unwrap();
+        let size = PhysicalSize::new(960, 620);
+        window.set_size(size);
+        ui.show().unwrap();
+        let assets = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let inner = i_slint_core::window::WindowInner::from_pub(ui.window());
+        let item = inner.window_item().unwrap();
+        for (theme_id, variants) in [2, 2, 3].into_iter().enumerate() {
+            for variant in 0..variants {
+                for accent in 0..3 {
+                    let settings = config::Config {
+                        theme: theme_id,
+                        variant,
+                        accent,
+                        ..Default::default()
+                    };
+                    theme::apply(&ui, &settings, assets, false);
+                    for (presets, installing) in [(false, false), (true, false), (true, true)] {
+                        ui.set_show_presets(presets);
+                        ui.set_installing_cable(installing);
+                        assert!(item.as_pin_ref().background().is_opaque());
+                        invalidate_restored_window(&ui);
+                        assert!(item.as_pin_ref().background().is_opaque());
+                    }
+                }
+            }
+        }
+
+        let mut pixels = vec![Rgb8Pixel::default(); (size.width * size.height) as usize];
+        assert!(window.draw_if_needed(|renderer| {
+            renderer.render(&mut pixels, size.width as usize);
+        }));
+        let before = pixels.clone();
+        invalidate_restored_window(&ui);
+        assert!(window.draw_if_needed(|renderer| {
+            let region = renderer.render(&mut pixels, size.width as usize);
+            let bounds = region.bounding_box_size();
+            assert_eq!((bounds.width, bounds.height), (size.width, size.height));
+        }));
+        assert!(
+            pixels == before,
+            "La invalidación no debe cambiar los píxeles"
+        );
+        ui.hide().unwrap();
+    }
+
+    #[test]
+    fn eq_flat_zeroes_every_band() {
+        use crate::presets::Kind;
+
+        let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+        slint::platform::set_platform(Box::new(Headless(window))).unwrap();
+        let ui = Studio::new().unwrap();
+        let state = test_state(&ui);
+        attach(&ui, state.clone(), Rc::new(Timer::default()));
+        let index = state
+            .borrow()
+            .presets
+            .entries(Kind::Eq)
+            .iter()
+            .position(|preset| preset.name() == "Rock")
+            .unwrap() as i32
+            + 1;
+        ui.invoke_select_preset(0, index);
+        assert_eq!(
+            state.borrow().config.dsp.eq_gain,
+            [5.0, 2.0, -2.0, 3.0, 5.0]
+        );
+        ui.invoke_eq_flat();
+        assert_eq!(state.borrow().config.dsp.eq_gain, [0.0; 5]);
+        let values = ui.get_band_values();
+        for band in 0..5 {
+            assert_eq!(slint::Model::row_data(&values, band), Some(0.0));
+        }
+        assert_eq!(ui.get_eq_preset_index(), 0, "queda como Personalizado");
+        assert_eq!(ui.get_eq_preset_status().as_str(), "Modificado");
+    }
+
+    /// Capturas de la sección EQ con un preset de música aplicado.
+    /// MICFORGE_TEST_PREVIEW_DIR/eq contiene los PPM.
+    #[test]
+    fn captures_eq_section_with_music_preset() {
+        use crate::presets::Kind;
+
+        let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+        slint::platform::set_platform(Box::new(Headless(window.clone()))).unwrap();
+        let ui = Studio::new().unwrap();
+        let state = test_state(&ui);
+        attach(&ui, state.clone(), Rc::new(Timer::default()));
+        let Some(dir) = std::env::var_os("MICFORGE_TEST_PREVIEW_DIR")
+            .map(PathBuf::from)
+            .map(|dir| dir.join("eq"))
+        else {
+            return;
+        };
+        std::fs::create_dir_all(&dir).unwrap();
+        ui.show().unwrap();
+        let index = state
+            .borrow()
+            .presets
+            .entries(Kind::Eq)
+            .iter()
+            .position(|preset| preset.name() == "Rock")
+            .unwrap() as i32
+            + 1;
+        ui.invoke_select_preset(0, index);
+        ui.set_inputs(strings(["Micrófono USB"]));
+        ui.set_cables(strings(["CABLE Input (VB-Audio)"]));
+        let assets = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let settings = state.borrow().config.clone();
+        let cases = [
+            ("aura-pizarra", 0usize, 0usize),
+            ("cyber-night-city", 1, 0),
+            ("gamer-rgb", 2, 0),
+        ];
+        use std::io::Write as _;
+        let save = |pixels: &[Rgb8Pixel], label: &str, width: u32, height: u32| {
+            let path = dir.join(format!("eq-{label}-{width}x{height}.ppm"));
+            let mut file = std::io::BufWriter::new(std::fs::File::create(path).unwrap());
+            writeln!(file, "P6\n{width} {height}\n255").unwrap();
+            for &Rgb8Pixel { r, g, b } in pixels {
+                file.write_all(&[r, g, b]).unwrap();
+            }
+        };
+        let draw = |window: &MinimalSoftwareWindow, width: u32, height: u32| {
+            let mut pixels = vec![Rgb8Pixel::default(); width as usize * height as usize];
+            slint::platform::update_timers_and_animations();
+            assert!(window.draw_if_needed(|renderer| {
+                renderer.render(&mut pixels, width as usize);
+            }));
+            pixels
+        };
+        for (name, theme_id, variant) in cases {
+            let config = config::Config {
+                theme: theme_id,
+                variant,
+                ..settings.clone()
+            };
+            theme::apply(&ui, &config, assets, true);
+            {
+                let mut state = state.borrow_mut();
+                state.config.theme = theme_id;
+                state.config.variant = variant;
+                state.refresh_presets(&ui);
+            }
+            eq_display(&ui, &config.dsp);
+            for (width, height) in [(960u32, 620u32), (1093, 614)] {
+                window.set_size(PhysicalSize::new(width, height));
+                let pixels = draw(&window, width, height);
+                save(&pixels, name, width, height);
+
+                ui.invoke_stage_changed(3, false);
+                let pixels = draw(&window, width, height);
+                save(&pixels, &format!("{name}-eq-off"), width, height);
+                ui.invoke_stage_changed(3, true);
+
+                let dropdown = ui.global::<Dropdown>();
+                dropdown.set_model(ui.get_eq_presets());
+                dropdown.set_owner(6);
+                dropdown.set_current_index(ui.get_eq_preset_index());
+                dropdown.set_highlighted(ui.get_eq_preset_index());
+                dropdown.set_anchor_x(26.0);
+                dropdown.set_anchor_y(146.0);
+                dropdown.set_anchor_w(300.0);
+                dropdown.set_anchor_h(33.0);
+                dropdown.set_window_w(width as f32);
+                dropdown.set_window_h(height as f32);
+                dropdown.set_open(true);
+                let pixels = draw(&window, width, height);
+                save(&pixels, &format!("{name}-dropdown"), width, height);
+                dropdown.set_open(false);
             }
         }
         ui.hide().unwrap();

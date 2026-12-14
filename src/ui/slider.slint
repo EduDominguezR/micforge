@@ -1,20 +1,30 @@
 import { Theme } from "theme.slint";
+import { TestState } from "teststate.slint";
 
 export component StudioSlider inherits Rectangle {
     in property <float> minimum: 0;
     in property <float> maximum: 20;
     in property <float> step: 0.5;
     in property <string> name;
+    in property <bool> enabled: true;
     in property <int> mode: 0;
     property <length> drag-origin;
     property <float> drag-value;
     in-out property <float> value: 0;
     callback changed(float);
+    callback focus-entered(length, length);
+    in property <length> focus-anchor;
     min-height: 30px;
     min-width: root.mode == 0 ? 24px : 0px;
     accessible-role: slider;
     accessible-label: root.name;
+    accessible-enabled: root.enabled;
     property <float> fraction: Math.min(1, Math.max(0, (root.value - root.minimum) / Math.max(0.001, root.maximum - root.minimum)));
+    // Estado forzado solo para capturas: -1 = real, 0 hover, 1 pressed, 2 focus, 3 disabled.
+    property <bool> t-hover: pointer.has-hover || TestState.knob-state == 0;
+    property <bool> t-pressed: pointer.pressed || TestState.knob-state == 1;
+    property <bool> t-focus: keys.has-focus || TestState.knob-state == 2;
+    property <bool> t-disabled: !root.enabled || TestState.knob-state == 3;
 
     if root.mode == 0: Rectangle {
         x: 10px;
@@ -97,22 +107,47 @@ export component StudioSlider inherits Rectangle {
         }
     }
     if root.mode == 2: Rectangle {
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
         width: min(root.width, root.height) - 6px; height: self.width;
-        border-width: 1px; border-color: Theme.secondary.with-alpha(0.55);
+        border-width: 1px;
+        border-color: root.t-disabled ? Theme.quiet.with-alpha(0.45)
+            : Theme.secondary.with-alpha(root.t-pressed ? 1 : root.t-hover ? 0.9 : 0.55);
         border-radius: self.width / 2;
         Rectangle {
             width: parent.width - 8px; height: self.width;
-            border-radius: self.width / 2; border-width: 2px; border-color: Theme.secondary;
-            background: Theme.gamer ? @linear-gradient(145deg, #383d47, #0d0e11) : @linear-gradient(145deg, #35364a, #101018);
+            border-radius: self.width / 2; border-width: 2px;
+            border-color: root.t-disabled ? Theme.quiet : Theme.secondary;
+            background: root.t-disabled ? Theme.panel.mix(Theme.bg, 0.75)
+                : root.t-pressed ? Theme.bg
+                : Theme.gamer ? #262831 : #232430;
+            // Brillo superior: círculo sólido, nunca degradado.
+            Rectangle {
+                x: (parent.width - self.width) / 2;
+                y: parent.height * 0.05;
+                width: parent.width * 0.62; height: self.width;
+                border-radius: self.width / 2;
+                background: Theme.secondary.with-alpha(root.t-disabled ? 0.04 : root.t-pressed ? 0.05 : root.t-hover ? 0.18 : 0.12);
+            }
             for i in 7: Rectangle {
                 property <angle> angle: (root.fraction * 260 - 130) * 1deg;
                 property <length> radius: parent.width * (0.16 + i * 0.036);
                 width: 4px; height: 4px;
                 x: (parent.width - self.width) / 2 + sin(angle) * radius;
                 y: (parent.height - self.height) / 2 - cos(angle) * radius;
-                border-radius: 2px; background: Theme.gamer ? Theme.secondary : Theme.accent;
+                border-radius: 2px;
+                background: root.t-disabled ? Theme.quiet : Theme.gamer ? Theme.secondary : Theme.accent;
             }
         }
+    }
+
+    if root.mode == 2 && root.t-focus: Rectangle {
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        width: min(root.width, root.height) - 2px; height: self.width;
+        border-radius: self.width / 2;
+        border-width: 2px;
+        border-color: Theme.gamer ? Theme.secondary : Theme.text;
     }
 
     forward-focus: keys;
@@ -122,16 +157,21 @@ export component StudioSlider inherits Rectangle {
     accessible-value-step: root.step;
     accessible-action-increment => { root.commit(root.value + root.step); }
     accessible-action-decrement => { root.commit(root.value - root.step); }
-    border-width: keys.has-focus ? 1px : 0px;
+    border-width: root.t-focus && root.mode != 2 ? 1px : 0px;
     border-color: Theme.gamer ? Theme.secondary : Theme.text;
 
     function commit(next: float) {
+        if !root.enabled { return; }
         let snapped = root.minimum + round((next - root.minimum) / max(0.001, root.step)) * root.step;
         let clamped = next <= root.minimum ? root.minimum : (next >= root.maximum ? root.maximum : min(root.maximum, max(root.minimum, snapped)));
         if clamped != root.value { root.changed(clamped); }
     }
 
     keys := FocusScope {
+        enabled: root.enabled;
+        y: root.focus-anchor;
+        focus-on-click: root.focus-anchor == 0px;
+        focus-gained(reason) => { root.focus-entered(root.absolute-position.y, root.height); }
         key-pressed(event) => {
             if event.text == Key.LeftArrow || event.text == Key.DownArrow { root.commit(root.value - root.step); return accept; }
             if event.text == Key.RightArrow || event.text == Key.UpArrow { root.commit(root.value + root.step); return accept; }
@@ -143,6 +183,7 @@ export component StudioSlider inherits Rectangle {
         }
     }
     pointer := TouchArea {
+        enabled: root.enabled;
         mouse-cursor: MouseCursor.pointer;
         pointer-event(event) => {
             if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
@@ -152,7 +193,8 @@ export component StudioSlider inherits Rectangle {
                 if root.mode != 2 { root.from-position(root.mode == 0 ? self.mouse-x : self.mouse-y); }
             }
         }
-        double-clicked => { if Theme.gamer && root.mode == 2 && root.minimum == -12 { root.commit(0); } }
+        // Cualquier banda de EQ (3 temas) vuelve a 0 con doble clic.
+        double-clicked => { if root.minimum == -12 && root.maximum == 12 { root.commit(0); } }
         moved => { if self.pressed { root.from-position(root.mode == 0 ? self.mouse-x : self.mouse-y); } }
         scroll-event(event) => {
             if !keys.has-focus { return reject; }

@@ -23,6 +23,8 @@ export component StudioButton inherits Rectangle {
     property <bool> t-focus: keys.has-focus || root.test-state == 2;
     property <bool> t-disabled: !root.enabled || root.test-state == 3;
     callback clicked();
+    callback focus-entered(length, length);
+    in property <length> focus-anchor;
 
     min-height: root.compact ? 30px : 36px;
     min-width: label.preferred-width + (root.compact ? 20px : 30px) + (root.preset-icon ? 18px : 0px);
@@ -46,11 +48,9 @@ export component StudioButton inherits Rectangle {
         : root.t-pressed || root.t-hover ? Theme.preset-hover : Theme.preset-recess)
         : root.edge-solid ? transparent : !root.enabled ? Theme.panel.with-alpha(0.45)
         : root.primary ? Theme.primary-bg
-        : Theme.gamer ? @linear-gradient(145deg,
-            Theme.panel.mix(Theme.accent, action.pressed ? 0.42 : action.has-hover ? 0.18 : 0.05),
-            Theme.bg)
-        : Theme.cut ? Theme.panel.mix(Theme.accent, root.t-disabled ? 0.02 : root.t-pressed ? 0.38 : root.t-hover ? 0.22 : 0.12)
-        : Theme.panel.mix(Theme.accent, action.pressed ? 0.26 : action.has-hover ? 0.11 : 0.02);
+        : Theme.gamer ? Theme.accent.mix(Theme.panel, root.t-pressed ? 0.30 : root.t-hover ? 0.16 : 0.08)
+        : Theme.cut ? Theme.accent.mix(Theme.panel, root.t-disabled ? 0.02 : root.t-pressed ? 0.38 : root.t-hover ? 0.22 : 0.12)
+        : Theme.accent.mix(Theme.panel, root.t-pressed ? 0.26 : root.t-hover ? 0.11 : 0.02);
     animate background { duration: 130ms; }
     forward-focus: keys;
     accessible-role: button;
@@ -62,7 +62,7 @@ export component StudioButton inherits Rectangle {
         width: 100%; height: 100%;
         source: @image-url("../../assets/cyberpunk/edge-solid.png", nine-slice(7));
         image-fit: fill;
-        colorize: root.t-disabled ? Theme.line : root.t-focus ? Theme.text : Theme.danger;
+        colorize: root.t-disabled ? Theme.line : root.t-focus ? Theme.text : Theme.accent;
     }
     if root.edge-solid: Image {
         x: 2px; y: 2px;
@@ -95,14 +95,14 @@ export component StudioButton inherits Rectangle {
         height: parent.height;
         text: root.text;
         font-family: Theme.family;
-        font-size: root.compact ? 11px : 13px;
+        font-size: root.compact ? 12px : 13px;
         font-weight: 600;
         color: root.preset ? (!root.enabled ? Theme.quiet
             : root.preset-save ? Theme.preset-save-text
             : root.preset-danger || root.preset-reset ? Theme.preset-danger-text : Theme.text)
-            : !root.enabled ? Theme.quiet.with-alpha(0.62)
+            : !root.enabled ? Theme.quiet
             : root.edge-solid ? Theme.text
-            : root.primary ? Theme.primary-text : Theme.text;
+            : root.primary ? (Theme.cut || Theme.gamer ? Theme.on-accent : Theme.primary-text) : Theme.text;
         horizontal-alignment: center;
         vertical-alignment: center;
         overflow: elide;
@@ -115,7 +115,10 @@ export component StudioButton inherits Rectangle {
         border-radius: root.border-radius;
     }
     keys := FocusScope {
+        y: root.focus-anchor;
+        focus-on-click: root.focus-anchor == 0px;
         enabled: root.enabled;
+        focus-gained(reason) => { root.focus-entered(root.absolute-position.y, root.height); }
         key-pressed(event) => {
             if event.text == " " || event.text == Key.Return { root.clicked(); return accept; }
             return reject;
@@ -134,6 +137,10 @@ export component StudioCheck inherits Rectangle {
     in-out property <bool> checked: false;
     in property <bool> preset-field: false;
     callback toggled(bool);
+    callback focus-entered(length, length);
+    in property <length> focus-anchor;
+    property <bool> t-hover: action.has-hover;
+    property <bool> t-pressed: action.pressed;
 
     height: 28px;
     min-width: 40px + label.preferred-width + 8px;
@@ -153,14 +160,17 @@ export component StudioCheck inherits Rectangle {
         border-width: 1px;
         border-color: Theme.cut && !Theme.gamer ? transparent : edge;
         background: Theme.cut && !Theme.gamer ? transparent
-            : root.preset-field && Theme.gamer ? @linear-gradient(180deg, root.checked ? Theme.gamer-key-top : Theme.panel, Theme.gamer-key-pressed)
+            : root.preset-field && Theme.gamer ? (root.checked ? Theme.gamer-key-top : Theme.panel)
             : track;
         property <color> edge: root.preset-field ? (root.checked ? Theme.preset-focus : Theme.preset-edge)
             : !root.enabled ? Theme.line
-            : root.checked || keys.has-focus ? Theme.accent : Theme.quiet;
+            : root.checked || keys.has-focus ? Theme.accent
+            : root.t-hover ? Theme.quiet.mix(Theme.accent, 0.75) : Theme.quiet;
         property <color> track: root.preset-field ? (root.checked && !Theme.cut ? Theme.text : Theme.preset-recess)
             : !root.enabled ? Theme.panel
-            : root.checked ? Theme.accent : Theme.panel;
+            : root.checked ? Theme.accent
+            : root.t-pressed ? Theme.panel.mix(Theme.quiet, 0.78)
+            : root.t-hover ? Theme.panel.mix(Theme.quiet, 0.90) : Theme.panel;
         animate background { duration: 120ms; }
         if Theme.cut && !Theme.gamer: Image {
             width: 34px; height: 20px;
@@ -200,7 +210,10 @@ export component StudioCheck inherits Rectangle {
         border-radius: Theme.cut ? 1px : 9px;
     }
     keys := FocusScope {
+        y: root.focus-anchor;
+        focus-on-click: root.focus-anchor == 0px;
         enabled: root.enabled;
+        focus-gained(reason) => { root.focus-entered(root.absolute-position.y, root.height); }
         key-pressed(event) => {
             if event.text == " " || event.text == Key.Return {
                 root.toggled(!root.checked);

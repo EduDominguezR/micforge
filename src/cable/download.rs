@@ -344,12 +344,11 @@ pub fn extract(zip: &Path, destination: &Path) -> Result<(), String> {
 pub fn selftest() -> bool {
     println!("MicForge --selftest-cable");
     let mut ok = true;
-    match crate::cable::installed() {
-        Ok(true) => println!("[OK] Detección: CABLE Input y CABLE Output presentes"),
-        Ok(false) => {
-            println!("[OK] Detección: dispositivos aún no presentes (normal antes de instalar)")
-        }
-        Err(e) => {
+    match crate::cable::detect().state {
+        super::CableState::Ready => println!("[OK] Detección: CABLE Input activo"),
+        super::CableState::DisabledOrHidden => println!("[OK] Detección: cable sin salida activa"),
+        super::CableState::Missing => println!("[OK] Detección: cable no encontrado"),
+        super::CableState::Unknown(e) => {
             println!("[FALLO] Detección: {e}");
             ok = false;
         }

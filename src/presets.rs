@@ -199,7 +199,9 @@ impl Store {
         };
         let mut store = Self::default();
         for item in parsed.users.drain(..) {
-            store.put(item, false).map_err(ReadError::Invalid)?;
+            store
+                .put_user(item, false, true)
+                .map_err(ReadError::Invalid)?;
         }
         Ok(store)
     }
@@ -221,6 +223,7 @@ impl Store {
     pub fn entries(&self, kind: Kind) -> Vec<Preset> {
         factory(kind)
             .into_iter()
+            .filter(|p| self.user(kind, p.name()).is_none())
             .chain(self.users.iter().filter(|p| p.kind() == kind).cloned())
             .collect()
     }
@@ -244,12 +247,13 @@ impl Store {
     }
 
     pub fn put(&mut self, preset: Preset, overwrite: bool) -> Result<(), String> {
+        self.put_user(preset, overwrite, false)
+    }
+
+    fn put_user(&mut self, preset: Preset, overwrite: bool, loading: bool) -> Result<(), String> {
         preset.validate()?;
         let kind = preset.kind();
         let key = name_key(preset.name());
-        if factory(kind).iter().any(|p| name_key(p.name()) == key) {
-            return Err("Ese nombre pertenece a un preset de fábrica.".into());
-        }
         if let Some(old) = self
             .users
             .iter_mut()
@@ -260,6 +264,15 @@ impl Store {
             }
             *old = preset;
         } else {
+            // Existing user names take precedence over newly introduced factory names.
+            let legacy_user = loading
+                && kind == Kind::Eq
+                && EQ_FACTORY[8..]
+                    .iter()
+                    .any(|(name, _)| name_key(name) == key);
+            if !legacy_user && factory(kind).iter().any(|p| name_key(p.name()) == key) {
+                return Err("Ese nombre pertenece a un preset de fábrica.".into());
+            }
             if self.users.iter().filter(|p| p.kind() == kind).count() == LIMIT {
                 return Err("El límite es de 64 presets de usuario por tipo.".into());
             }
@@ -362,22 +375,45 @@ fn write_toml(path: &Path, value: &impl Serialize, replace: bool) -> Result<(), 
             .and_then(|()| file.sync_all());
         drop(file);
         written?;
-        if replace {
-            fs::rename(&tmp, path)?;
-        } else {
-            fs::hard_link(&tmp, path)?;
-        }
-        Ok::<_, io::Error>(())
+        publish(&tmp, path, replace)
     })();
     let _ = fs::remove_file(&tmp);
     result.map_err(|e| e.to_string())
 }
 
+fn publish(tmp: &Path, path: &Path, replace: bool) -> io::Result<()> {
+    let mut delay = std::time::Duration::from_millis(5);
+    for attempt in 0..8 {
+        let result = if replace {
+            fs::rename(tmp, path)
+        } else {
+            fs::hard_link(tmp, path)
+        };
+        match result {
+            Ok(()) => return Ok(()),
+            // Windows antivirus/indexers can hold the destination for a few ms; retrying keeps the swap atomic.
+            Err(error) if attempt < 7 && error.kind() == io::ErrorKind::PermissionDenied => {
+                std::thread::sleep(delay);
+                delay *= 2;
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    unreachable!("publish retries return on success or final failure")
+}
+
 #[cfg(test)]
 #[test]
 fn recovers_library_without_touching_an_orphaned_temp() {
-    let dir = std::env::temp_dir().join(format!("micforge-preset-recovery-{}", std::process::id()));
-    fs::create_dir(&dir).unwrap();
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let dir = std::env::temp_dir().join(format!(
+        "micforge-preset-recovery-{}-{stamp}",
+        std::process::id()
+    ));
+    fs::create_dir_all(&dir).unwrap();
     let library = dir.join("presets.toml");
     let orphan = dir.join("presets.toml.tmp");
     fs::write(&library, "users = [").unwrap();
@@ -398,7 +434,7 @@ fn recovers_library_without_touching_an_orphaned_temp() {
         })
         .unwrap();
     assert_eq!(fs::read_to_string(backup.path()).unwrap(), "users = [");
-    fs::remove_dir_all(dir).unwrap();
+    let _ = fs::remove_dir_all(dir);
 }
 
 fn factory(kind: Kind) -> Vec<Preset> {
@@ -416,7 +452,15 @@ fn factory(kind: Kind) -> Vec<Preset> {
 }
 
 // Punto de partida para calibrar a oído; ajustar al micrófono y a la voz.
-const EQ_FACTORY: [(&str, [f32; 5]); 8] = [
+const MUSIC_EQ_START: usize = 10;
+
+pub(crate) fn is_music_eq(name: &str) -> bool {
+    EQ_FACTORY[MUSIC_EQ_START..]
+        .iter()
+        .any(|(factory, _)| *factory == name)
+}
+
+const EQ_FACTORY: [(&str, [f32; 5]); 20] = [
     ("Plano", [0.0; 5]),
     ("Voz clara", [-3.0, -2.0, 0.0, 2.5, 1.5]),
     ("Streaming cálido", [1.5, -1.5, 0.0, 2.0, 1.0]),
@@ -425,6 +469,18 @@ const EQ_FACTORY: [(&str, [f32; 5]); 8] = [
     ("Laptop/auriculares", [-6.0, -3.0, 1.0, 3.0, 2.0]),
     ("Competitivo", [-6.0, -3.0, 1.0, 3.0, 0.0]),
     ("Reducir sibilancia", [-4.0, -2.0, 0.0, 1.0, -3.0]),
+    ("Voz grave (radio)", [4.0, 2.0, 0.0, 0.0, -1.0]),
+    ("Presencia", [-2.0, 0.0, 2.0, 4.0, 2.0]),
+    ("Bass Boost", [8.0, 4.0, 0.0, 0.0, 0.0]),
+    ("Treble Boost", [0.0, 0.0, 0.0, 3.0, 7.0]),
+    ("Rock", [5.0, 2.0, -2.0, 3.0, 5.0]),
+    ("Pop", [-1.0, 2.0, 4.0, 2.0, -1.0]),
+    ("Hip-Hop", [7.0, 4.0, -1.0, 1.0, 3.0]),
+    ("Electrónica", [6.0, 2.0, -1.0, 3.0, 6.0]),
+    ("Jazz", [3.0, 2.0, -1.0, 1.0, 3.0]),
+    ("Clásica", [3.0, 1.0, 0.0, 2.0, 4.0]),
+    ("Loudness", [6.0, 2.0, 0.0, 2.0, 5.0]),
+    ("Voz en música", [-3.0, 0.0, 3.0, 4.0, 1.0]),
 ];
 type MicFactory = (&'static str, [f32; 10]);
 // Ganancia, HPF, RNNoise, gate (2), compresor (4) y techo.
@@ -508,7 +564,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(names.len(), 15);
+        assert_eq!(names.len(), 27);
     }
 
     fn eq(name: &str, gain: f32) -> Preset {
@@ -516,6 +572,52 @@ mod tests {
             name: name.into(),
             gain: [gain; 5],
         })
+    }
+
+    #[test]
+    fn existing_user_preset_shadows_new_factory_name() {
+        let dir = TempDir::new();
+        let path = dir.path().join("presets.toml");
+        let mut store = Store::default();
+        assert!(store.put(eq("Rock", 1.0), false).is_err());
+        store.users.push(eq("Rock", 1.0));
+        store.save(&path).unwrap();
+        let mut loaded = Store::load(&path).unwrap();
+        assert!(loaded.user(Kind::Eq, "Rock").is_some());
+        assert_eq!(
+            loaded
+                .entries(Kind::Eq)
+                .iter()
+                .filter(|p| p.name() == "Rock")
+                .count(),
+            1
+        );
+        loaded.put(eq("Rock", 2.0), true).unwrap();
+        loaded.save(&path).unwrap();
+    }
+
+    #[test]
+    fn concurrent_writes_never_leave_a_partial_file() {
+        let temp = TempDir::new();
+        let path = temp.path().join("presets.toml");
+        let writers: Vec<_> = (0..6u32)
+            .map(|writer| {
+                let path = path.clone();
+                std::thread::spawn(move || {
+                    for round in 0..10u32 {
+                        let mut value = std::collections::BTreeMap::new();
+                        value.insert("v", writer * 100 + round);
+                        write_toml(&path, &value, true).unwrap();
+                    }
+                })
+            })
+            .collect();
+        for writer in writers {
+            writer.join().unwrap();
+        }
+        let text = fs::read_to_string(&path).unwrap();
+        let value: std::collections::BTreeMap<String, u32> = toml::from_str(&text).unwrap();
+        assert!(value["v"] < 600);
     }
 
     #[test]

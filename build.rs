@@ -12,5 +12,18 @@ fn main() {
             .set_icon_with_id("assets/micforge-muted.ico", "2")
             .compile()
             .expect("Windows icon resource");
+
+        if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("gnu") {
+            let object =
+                std::path::PathBuf::from(std::env::var_os("OUT_DIR").expect("Cargo OUT_DIR"))
+                    .join("resource.o");
+            assert!(
+                object.is_absolute() && object.is_file(),
+                "GNU: se esperaba el objeto de iconos en una ruta absoluta: {}",
+                object.display()
+            );
+            // El archivo estático de winres no extrae por sí solo el objeto de recursos.
+            println!("cargo:rustc-link-arg-bins={}", object.display());
+        }
     }
 }

@@ -2,6 +2,8 @@
 
 Procesador de micrófono para Windows 10/11. Aplica supresión de ruido, ecualización y ganancia antes de entregar la señal a OBS, Discord, Chrome u otra aplicación mediante VB-CABLE.
 
+Consulta el [registro de cambios](CHANGELOG.md) y la [guía de compilación local](tools/README.md). En este equipo, el código activo está en OneDrive y la salida de compilación se guarda fuera de la sincronización, en `C:\mfbuild\target`.
+
 ## Primera parte · estructura, temas y deslizador
 
 | Ruta | Contenido |
@@ -85,7 +87,7 @@ VB-CABLE es de [VB-Audio](https://vb-audio.com/Cable/) y se ofrece como donation
 
 ## Configuración de audio y diagnóstico
 
-El colchón objetivo de reproducción pasa de 25 a 15 ms. `audio.playback_buffer_ms` acepta valores efectivos de 10 a 100 ms. La latencia de la interfaz suma 20 ms de formación y solapamiento de RNNoise, gate, limitador, colchón y los retardos que informa CPAL para WASAPI. Es una estimación de la ruta hasta el endpoint de salida. La latencia de OBS o Discord y la cola real pueden cambiar.
+El colchón objetivo de reproducción es de 35 ms y sube solo hasta 40 ms si aparecen descartes de cable; tras 30 minutos sin descartes de cable baja de 5 en 5 ms hasta 35. `audio.playback_buffer_ms` acepta valores efectivos de 10 a 100 ms. La latencia de la interfaz suma 20 ms de formación y solapamiento de RNNoise, gate, limitador, colchón y los retardos que informa CPAL para WASAPI. Es una estimación de la ruta hasta el endpoint de salida. La latencia de OBS o Discord y la cola real pueden cambiar.
 
 **Medir RAM** también muestra descartes de captura, pausas de captura de al menos 20 ms y subalimentaciones/descartes de las colas de salida y monitor. Los contadores se reinician al abrir un motor nuevo. `audio.strongest_channel` selecciona un canal con envolvente y margen contra alternancias. El promedio sigue siendo el valor predeterminado. `audio.auto_reconnect` reintenta cada 5 s ante un fallo cuando se activa. Activarlo puede reanudar el envío automáticamente.
 
@@ -112,7 +114,7 @@ Para comparar tamaño y memoria, usa `cargo build --locked --profile tiny` para 
 
 El inicio con Windows pasa `--minimized`. Con **Minimizar a bandeja** activo, MicForge arranca oculto. Una segunda apertura intenta restaurar la primera ventana. En la bandeja, el icono tachado y el texto indican que el micrófono está silenciado. El menú permite abrir, silenciar, iniciar o detener y salir. **Cerrar a bandeja** se puede activar por separado y está desactivado de fábrica.
 
-El arranque automático y la reconexión opcional usan esperas de 2, 5, 10 y 30 s y se mantienen en 30 s para intentos posteriores. El botón **Cancelar reintentos** termina la racha y permite volver a iniciar manualmente. El cable sube el colchón efectivo en pasos de 5 ms si se observan tres subalimentaciones en 10 s, con tope de adaptación de 40 ms. Guarda las subidas en la configuración. Respeta un colchón manual superior a 40 ms. El diagnóstico muestra el valor efectivo.
+El arranque automático y la reconexión opcional usan esperas de 2, 5, 10 y 30 s y se mantienen en 30 s para intentos posteriores. El botón **Cancelar reintentos** termina la racha y permite volver a iniciar manualmente. El cable sube el colchón efectivo en pasos de 5 ms si se observan tres descartes de cable en 10 s, con tope de adaptación de 40 ms. Guarda una subida solo cuando se repite en una segunda sesión, y baja 5 ms tras 30 min sin descartes de cable. Respeta un colchón manual superior a 40 ms. El diagnóstico muestra el valor efectivo.
 
 ## Pruebas manuales en Windows pendientes
 
@@ -127,9 +129,9 @@ El arranque automático y la reconexión opcional usan esperas de 2, 5, 10 y 30 
 
 Elige un preset en **Ecualizador** o en el panel de micrófono. El botón **⋯** junto a cada selector permite guardar una copia de los ajustes actuales, guardar cambios en un preset propio, renombrar, duplicar y eliminar. Eliminar o reemplazar un preset por nombre requiere confirmación. Los perfiles de fábrica se pueden duplicar. **Restablecer de fábrica** recupera el perfil de fábrica de origen si estaba seleccionado. Desde un preset propio o sin origen, aplica **Plano** para EQ o **Dinámico** para micrófono.
 
-Los ajustes modificados siguen en `config.toml`. El archivo conserva el nombre seleccionado y el estado **Modificado**. Si falta el preset, el selector queda en **Personalizado** y los valores DSP actuales siguen activos. Si editas un perfil de fábrica, el selector muestra **Personalizado · Modificado**. Un preset de micrófono puede incluir las cinco ganancias de EQ con la casilla **Incluir el EQ actual al guardar**. Un preset de EQ solo cambia las ganancias. Los perfiles respetan las frecuencias, Q y los bypass actuales. El paso alto cambia suavemente en vivo junto con los demás parámetros del preset. El lookahead conserva su ajuste actual.
+Los ajustes modificados siguen en `config.toml`. El archivo conserva el nombre seleccionado y el estado **Modificado**. Si falta el preset, el selector queda en **Personalizado** y los valores DSP actuales siguen activos. Si editas un perfil de fábrica, el selector muestra **Personalizado · Modificado**. Los siete perfiles de micrófono de fábrica conservan el perfil de EQ seleccionado y sus cinco ganancias. Un preset de micrófono de usuario solo cambia esas ganancias si se guardó con **Incluir el EQ actual al guardar**; el gestor indica si la selección incluye EQ. Un preset de EQ solo cambia las ganancias. Los perfiles respetan las frecuencias, Q y los bypass actuales. El paso alto cambia suavemente en vivo junto con los demás parámetros del preset. El lookahead conserva su ajuste actual.
 
-La biblioteca se guarda de forma atómica en `presets.toml` junto a `config.toml`, al lado del EXE en modo portable o en `%APPDATA%\MicForge`. Admite 64 presets de usuario por tipo. Si está corrupta, MicForge la conserva y habilita los perfiles de fábrica.
+En Windows, la biblioteca se guarda de forma atómica en `presets.toml`, junto a `config.toml` en `%APPDATA%\MicForge`. Admite 64 presets de usuario por tipo. Si está corrupta, MicForge la conserva y habilita los perfiles de fábrica.
 
 Para transferir presets, selecciona uno guardado y escribe la **ruta completa** de un archivo `.toml` nuevo en **Exportar**. En el otro equipo abre el gestor del mismo tipo, escribe la ruta al archivo y pulsa **Importar**. La importación valida los valores y rechaza nombres repetidos. Para exportar ajustes personalizados o cambios sin guardar, guárdalos primero.
 
@@ -152,15 +154,15 @@ Ganancias dB para 100 Hz, 330 Hz, 1 kHz, 3,3 kHz y 8,5 kHz. Son puntos de partid
 
 Ganancia, gate, umbral y techo en dB. Los siete perfiles usan **+2 dB** de compensación. Sala ruidosa usa **8/120 ms** de ataque/liberación.
 
-| Perfil | Ganancia | HPF | RNNoise | Gate abre/cierra | Compresor umbral, ratio, ataque/liberación ms | Techo | EQ |
-|---|---:|---:|---:|---|---|---:|---|
-| Mic bajo (boost) | +12 | 80 Hz | 70 % | −45/−50 | −18, 3:1, 8/120 | −1 | Plano |
-| Dinámico | +10 | 80 Hz | 70 % | −42/−48 | −18, 3:1, 6/120 | −1 | Podcast/locución |
-| Condensador USB | +3 | 100 Hz | 100 % | −50/−56 | −20, 2,5:1, 8/140 | −1,5 | Voz clara |
-| Auriculares/headset | +12 | 120 Hz | 100 % | −38/−44 | −16, 4:1, 5/100 | −2 | Laptop/auriculares |
-| Laptop integrado | +14 | 140 Hz | 100 % | −36/−42 | −16, 4:1, 5/110 | −2 | Laptop/auriculares |
-| Streaming | +6 | 90 Hz | 85 % | −46/−52 | −18, 3:1, 8/160 | −1,5 | Streaming cálido |
-| Sala ruidosa | +8 | 120 Hz | 100 % | −34/−42 | −18, 3:1, 8/120 | −2 | Competitivo |
+| Perfil | Ganancia | HPF | RNNoise | Gate abre/cierra | Compresor umbral, ratio, ataque/liberación ms | Techo |
+|---|---:|---:|---:|---|---|---:|
+| Mic bajo (boost) | +12 | 80 Hz | 70 % | −45/−50 | −18, 3:1, 8/120 | −1 |
+| Dinámico | +10 | 80 Hz | 70 % | −42/−48 | −18, 3:1, 6/120 | −1 |
+| Condensador USB | +3 | 100 Hz | 100 % | −50/−56 | −20, 2,5:1, 8/140 | −1,5 |
+| Auriculares/headset | +12 | 120 Hz | 100 % | −38/−44 | −16, 4:1, 5/100 | −2 |
+| Laptop integrado | +14 | 140 Hz | 100 % | −36/−42 | −16, 4:1, 5/110 | −2 |
+| Streaming | +6 | 90 Hz | 85 % | −46/−52 | −18, 3:1, 8/160 | −1,5 |
+| Sala ruidosa | +8 | 120 Hz | 100 % | −34/−42 | −18, 3:1, 8/120 | −2 |
 
 ## Consola Cyberpunk
 
@@ -181,7 +183,9 @@ Las capturas nativas priorizan legibilidad a 960×720. Conservan la distribució
 
 ## Acoustic Studio y Aero-DSP
 
-Los tres temas colocan las barras de presets junto al ecualizador y al micrófono. **⋯** abre la gestión de presets existente, incluidas las confirmaciones de borrado y sobrescritura. La barra muestra **Modificado** en Aura y Cyberpunk y **MOD** en Aero. Se conserva el nombre completo en el selector y en la gestión de presets. El control **Colchón ambiental** ajusta la mezcla de RNNoise de 0 a 100 %. El umbral del gate de Aura sigue en **Ruta de audio**.
+Los tres temas colocan las barras de presets junto al ecualizador y al micrófono. **⋯** abre el gestor, que separa el perfil actual, las acciones de biblioteca y la importación o exportación. El nombre completo se conserva en el selector y en el gestor. El control **Colchón ambiental** ajusta la mezcla de RNNoise de 0 a 100 %. El umbral del gate de Aura sigue en **Ruta de audio**.
+
+La insignia del tema ocupa su propio espacio en la cabecera. Slint comparte tokens de color, foco y espaciado; Cyberpunk y Gamer usan relleno sólido en sus deslizadores horizontales. Ajustes avanzados y Presets muestran una barra temática solo si el contenido desborda. En Avanzado, **Volver** queda fijo y Tab muestra el control enfocado. En ambos paneles puedes usar la rueda, arrastrar el tirador o hacer clic en el carril.
 
 El esquema de tema se guarda en `config.toml`. La migración traduce rosa a Terracota, azul a Cielo y verde a Salvia. Pizarra y Cálido conservan los índices oscuro y claro. Volt reemplaza RGB sin modificar Matrix ni Rojo en configuraciones existentes. No interviene en el DSP.
 

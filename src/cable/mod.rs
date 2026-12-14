@@ -1,26 +1,27 @@
+mod detection;
 mod download;
 mod install;
+pub use detection::{default_render_id, detect, detect_for_ui, write_probe, CableState, Report};
 
 pub const CABLE_INSTALL_ENABLED: bool = false;
-pub const MANUAL_SETUP: &str = "Descarga VB-CABLE desde VB-Audio. Extrae todo el ZIP y ejecuta VBCABLE_Setup_x64.exe como administrador desde la carpeta extraída. Usa Install Driver o Remove Driver según corresponda; después, pulsa Actualizar en MicForge.";
+pub const MANUAL_SETUP: &str = "Si ya lo tienes instalado, no lo reinstales: pulsa Actualizar. Instala solo si no aparece \"CABLE Input\" en Sonido.";
 
 pub fn open_official_page() -> Result<(), String> {
+    open(windows::core::w!("https://vb-audio.com/Cable/"))
+}
+
+pub fn open_sound() -> Result<(), String> {
+    open(windows::core::w!("mmsys.cpl"))
+}
+
+fn open(target: windows::core::PCWSTR) -> Result<(), String> {
     use windows::{
         core::w,
         Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
     };
-    let result = unsafe {
-        ShellExecuteW(
-            None,
-            w!("open"),
-            w!("https://vb-audio.com/Cable/"),
-            None,
-            None,
-            SW_SHOWNORMAL,
-        )
-    };
+    let result = unsafe { ShellExecuteW(None, w!("open"), target, None, None, SW_SHOWNORMAL) };
     if result.0 as isize <= 32 {
-        return Err("Abre https://vb-audio.com/Cable/ en tu navegador.".into());
+        return Err("Windows no pudo abrir la página o el panel de Sonido.".into());
     }
     Ok(())
 }
@@ -62,24 +63,3 @@ pub use install::{
     cable_helper, install_with_status, post_reboot_recovery, reboot_now, uninstall,
     OFFLINE_SIGNATURE_NOTICE, REBOOT_REQUIRED,
 };
-
-use cpal::traits::{DeviceTrait, HostTrait};
-
-/// Un render "CABLE Input" y un capture "CABLE Output" deben existir a la vez.
-pub fn installed() -> Result<bool, String> {
-    let host = cpal::host_from_id(cpal::HostId::Wasapi).map_err(|e| e.to_string())?;
-    let matches = |device: cpal::Device, playback: bool| {
-        device
-            .name()
-            .is_ok_and(|name| crate::audio::virtual_endpoint(&name, playback))
-    };
-    let output = host
-        .output_devices()
-        .map_err(|e| e.to_string())?
-        .any(|d| matches(d, true));
-    let input = host
-        .input_devices()
-        .map_err(|e| e.to_string())?
-        .any(|d| matches(d, false));
-    Ok(output && input)
-}

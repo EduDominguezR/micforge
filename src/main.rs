@@ -6,13 +6,78 @@ mod cable;
 mod config;
 mod diagnostics;
 mod dsp;
+mod music;
 mod presets;
+mod setup;
 mod ui;
 
 slint::include_modules!();
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    #[cfg(windows)]
+    if matches!(args.as_slice(), [flag] if flag == "--cable-probe") {
+        cable::write_probe()?;
+        return Ok(());
+    }
+    // Medición de «Comprobar» en un proceso hijo efímero: un cuelgue o un
+    // crash nativo aquí nunca tumba la UI. Los ajustes llegan por stdin
+    // (TOML) y el resultado sale por stdout como `MUSIC_CHECK_…`.
+    #[cfg(windows)]
+    if args.first().is_some_and(|arg| arg == "--music-check") {
+        use std::io::Read as _;
+        let guid = args.get(1).and_then(|arg| arg.to_str()).unwrap_or("");
+        let mut input = String::new();
+        let _ = std::io::stdin().read_to_string(&mut input);
+        let mut settings: music::Music = toml::from_str(&input).unwrap_or_default();
+        if guid.is_empty() {
+            println!("MUSIC_CHECK_ERR Falta el GUID del dispositivo");
+            return Ok(());
+        }
+        settings.device_command = format!("Device: {guid}");
+        if let Some(name) = args.get(2).and_then(|arg| arg.to_str()) {
+            if !name.is_empty() {
+                settings.device = name.to_owned();
+            }
+        }
+        if settings.device.is_empty() {
+            if let Some(name) = music::device_name_for_guid(guid) {
+                settings.device = name;
+            }
+        }
+        settings.active = true;
+        let result = match music::config_dir() {
+            Some(dir) => music::verify(&dir, &settings, &std::sync::atomic::AtomicBool::new(false)),
+            None => Err("No se encontró la carpeta de Equalizer APO".into()),
+        };
+        match result {
+            Ok(music::Effect::Applied(delta)) => println!("MUSIC_CHECK_OK applied {delta}"),
+            Ok(music::Effect::NotVisible(delta)) => {
+                println!("MUSIC_CHECK_OK notvisible {delta}")
+            }
+            Ok(music::Effect::Cancelled) => println!("MUSIC_CHECK_CANCELLED"),
+            Err(error) => println!("MUSIC_CHECK_ERR {error}"),
+        }
+        return Ok(());
+    }
+    #[cfg(windows)]
+    if args.first().is_some_and(|arg| arg == "--elevated-step") {
+        let result = match args.as_slice() {
+            [_, ids] => ids
+                .to_str()
+                .ok_or_else(|| "Lista de pasos no válida.".to_string())
+                .and_then(setup::parse_elevated_steps)
+                .and_then(|steps| setup::run_elevated_steps(&steps)),
+            _ => Err("Uso: --elevated-step <id1,id2,...>".into()),
+        };
+        match result {
+            Ok(code) => std::process::exit(code as i32),
+            Err(error) => {
+                diagnostics::alert(&error);
+                std::process::exit(1);
+            }
+        }
+    }
     #[cfg(windows)]
     if args.first().is_some_and(|arg| arg == "--cable-helper") {
         let result = match args.as_slice() {
@@ -71,7 +136,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .unwrap_or(std::path::Path::new("."))
             .join("logs");
         std::fs::create_dir_all(&logs)?;
-        diagnostics::install_panic_hook(logs.join("crash.log"));
+        diagnostics::install_panic_hook(logs.join("crash.log"), path.clone());
+        music::recover_logged(&path);
         #[cfg(windows)]
         if args.iter().any(|arg| arg == "--post-reboot") {
             diagnostics::log(
@@ -88,7 +154,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 },
             );
         }
-        ui::run(path, launch_minimized(args.iter().cloned()))
+        let result = ui::run(
+            path.clone(),
+            launch_minimized(args.iter().cloned()),
+            launch_autostart(args.iter().cloned()),
+        );
+        music::recover_logged(&path);
+        result
     })();
     #[cfg(windows)]
     if let Err(error) = &result {
@@ -98,7 +170,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn launch_minimized(args: impl IntoIterator<Item = std::ffi::OsString>) -> bool {
-    args.into_iter().any(|arg| arg == "--minimized")
+    args.into_iter()
+        .any(|arg| arg == "--minimized" || arg == "--autostart")
+}
+
+fn launch_autostart(args: impl IntoIterator<Item = std::ffi::OsString>) -> bool {
+    args.into_iter().any(|arg| arg == "--autostart")
 }
 
 #[cfg(test)]
@@ -113,6 +190,9 @@ mod tests {
         assert!(!launch_minimized(
             ["--minimized=no", "minimized"].map(Into::into)
         ));
+        assert!(launch_autostart(["--autostart"].map(Into::into)));
+        assert!(launch_minimized(["--autostart"].map(Into::into)));
+        assert!(!launch_autostart(["--minimized"].map(Into::into)));
     }
 
     /// Benchmark sintético: N segundos por la cadena DSP completa, sin mic/cable.

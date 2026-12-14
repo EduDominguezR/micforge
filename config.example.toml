@@ -26,7 +26,8 @@ cable = ""
 monitor_device = ""
 auto_reconnect = false
 strongest_channel = false
-playback_buffer_ms = 15
+playback_buffer_ms = 35
+pending_buffer_ms = 0
 
 [dsp]
 enabled = [true, true, true, true, true, true, true]

@@ -15,6 +15,8 @@ export component StudioSelect inherits Rectangle {
     in property <bool> cut-style: false;
     in property <bool> header-style: false;
     in property <bool> preset-field: false;
+    callback focus-entered(length, length);
+    in property <length> focus-anchor;
 
     property <string> choice: root.current-index >= 0 && root.current-index < root.model.length
         ? root.model[root.current-index] : "Seleccionar";
@@ -91,7 +93,10 @@ export component StudioSelect inherits Rectangle {
     focus := FocusScope {
         width: 100%;
         height: 100%;
+        y: root.focus-anchor;
+        focus-on-click: root.focus-anchor == 0px;
         enabled: root.enabled;
+        focus-gained(reason) => { root.focus-entered(root.absolute-position.y, root.height); }
         key-pressed(event) => {
             if root.model.length == 0 { return reject; }
             if !Dropdown.open {
@@ -109,13 +114,11 @@ export component StudioSelect inherits Rectangle {
             }
             return reject;
         }
-        pointer := TouchArea {
-            width: 100%;
-            height: 100%;
-            enabled: root.enabled && root.model.length > 0;
-            mouse-cursor: MouseCursor.pointer;
-            clicked => { focus.focus(); root.open-options(); }
-        }
+    }
+    pointer := TouchArea {
+        enabled: root.enabled && root.model.length > 0;
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { focus.focus(); root.open-options(); }
     }
 }
 

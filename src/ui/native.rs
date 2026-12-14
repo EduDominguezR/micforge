@@ -1,13 +1,13 @@
 use crate::Studio;
 use i_slint_backend_winit::WinitWindowAccessor;
-use slint::ComponentHandle;
+use slint::{ComponentHandle, Model};
 use std::{
     cell::RefCell,
     path::PathBuf,
     sync::{atomic::Ordering::Relaxed, Arc},
 };
 use windows::{
-    core::w,
+    core::{w, PCWSTR},
     Win32::{
         Foundation::{CloseHandle, HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM},
         System::{
@@ -32,6 +32,41 @@ use windows::{
 
 const TRAY: u32 = WM_APP + 1;
 const RESTORE: u32 = WM_APP + 2;
+
+pub(crate) fn copy_text(text: &str) -> windows::core::Result<()> {
+    use windows::Win32::{
+        Foundation::{GlobalFree, E_OUTOFMEMORY, HANDLE},
+        System::{
+            DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData},
+            Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE},
+        },
+        UI::Input::KeyboardAndMouse::GetActiveWindow,
+    };
+    let wide: Vec<_> = text.encode_utf16().chain(Some(0)).collect();
+    unsafe {
+        OpenClipboard(GetActiveWindow())?;
+        let result = (|| {
+            let handle = GlobalAlloc(GMEM_MOVEABLE, wide.len() * 2)?;
+            let copied = (|| {
+                let data = GlobalLock(handle).cast::<u16>();
+                if data.is_null() {
+                    return Err(E_OUTOFMEMORY.into());
+                }
+                std::ptr::copy_nonoverlapping(wide.as_ptr(), data, wide.len());
+                let _ = GlobalUnlock(handle);
+                EmptyClipboard()?;
+                SetClipboardData(13, HANDLE(handle.0 as isize))?; // CF_UNICODETEXT; ownership passes to Windows.
+                Ok(())
+            })();
+            if copied.is_err() {
+                let _ = GlobalFree(handle);
+            }
+            copied
+        })();
+        let _ = CloseClipboard();
+        result
+    }
+}
 
 pub(crate) enum FirstInstance {
     Restored,
@@ -332,13 +367,56 @@ fn show_menu(hwnd: HWND, ui: &Studio) {
         } else {
             w!("Iniciar procesamiento")
         };
-        let items = [w!("Abrir"), mute, engine, w!("Salir")];
+        let mut labels: Vec<Vec<u16>> = Vec::new();
+        let mut presets: Vec<(i32, i32)> = Vec::new();
+        let Ok(preset_menu) = CreatePopupMenu() else {
+            let _ = DestroyMenu(menu);
+            return;
+        };
+        for (kind, names) in [(0, ui.get_eq_presets()), (1, ui.get_mic_presets())] {
+            let header = if kind == 0 { "EQ" } else { "Micrófono" };
+            labels.push(
+                format!("— {header} —")
+                    .encode_utf16()
+                    .chain(Some(0))
+                    .collect(),
+            );
+            let _ = AppendMenuW(
+                preset_menu,
+                MF_STRING | MF_GRAYED,
+                0,
+                PCWSTR(labels[labels.len() - 1].as_ptr()),
+            );
+            for (index, name) in names.iter().enumerate() {
+                labels.push(format!("{name}").encode_utf16().chain(Some(0)).collect());
+                let id = 100 + presets.len();
+                presets.push((kind, index as i32));
+                let _ = AppendMenuW(
+                    preset_menu,
+                    MF_STRING,
+                    id,
+                    PCWSTR(labels[labels.len() - 1].as_ptr()),
+                );
+            }
+        }
+        let items = [
+            w!("Abrir"),
+            engine,
+            mute,
+            w!("Preset"),
+            w!("Reparar"),
+            w!("Salir"),
+        ];
         let mut point = POINT::default();
-        let cmd = if items
-            .into_iter()
-            .enumerate()
-            .all(|(i, text)| AppendMenuW(menu, MF_STRING, i + 1, text).is_ok())
-            && GetCursorPos(&mut point).is_ok()
+        let cmd = if items.into_iter().enumerate().all(|(i, text)| {
+            let flags = if i == 3 { MF_POPUP } else { MF_STRING };
+            let id = if i == 3 {
+                preset_menu.0 as usize
+            } else {
+                i + 1
+            };
+            AppendMenuW(menu, flags, id, text).is_ok()
+        }) && GetCursorPos(&mut point).is_ok()
         {
             let _ = SetForegroundWindow(hwnd);
             TrackPopupMenu(
@@ -358,12 +436,18 @@ fn show_menu(hwnd: HWND, ui: &Studio) {
         let _ = PostMessageW(hwnd, WM_NULL, WPARAM(0), LPARAM(0));
         match cmd {
             1 => restore_ui(ui),
-            2 => {
+            2 => ui.invoke_toggle_engine(),
+            3 => {
                 let target = !current_muted(ui);
                 ui.invoke_set_muted(target, "bandeja".into());
             }
-            3 => ui.invoke_toggle_engine(),
-            4 => ui.invoke_request_quit(),
+            5 => ui.invoke_repair(),
+            6 => ui.invoke_request_quit(),
+            id if id >= 100 => {
+                if let Some(&(kind, index)) = presets.get((id - 100) as usize) {
+                    ui.invoke_select_preset(kind, index);
+                }
+            }
             _ => {}
         }
     }
@@ -381,23 +465,24 @@ unsafe extern "system" fn window_proc(
     let menu = message == TRAY && lparam.0 as u32 == WM_RBUTTONUP;
     let taskbar_created = TASKBAR_CREATED.with(|id| id.get() != 0 && id.get() == message);
     if hotkey || restore || menu || taskbar_created {
-        STUDIO.with(|slot| {
-            if let Some(ui) = slot.borrow().as_ref() {
-                let window = hwnd.0;
-                let _ = ui.upgrade_in_event_loop(move |ui| {
-                    if taskbar_created {
-                        ui.invoke_taskbar_created();
-                    } else if hotkey {
-                        let target = !current_muted(&ui);
-                        ui.invoke_set_muted(target, "atajo".into());
-                    } else if menu {
-                        show_menu(HWND(window), &ui);
-                    } else {
-                        restore_ui(&ui);
-                    }
-                });
-            }
-        });
+        // Se clona el Weak y se suelta el préstamo antes de registrar el
+        // cierre en el bucle de eventos.
+        let studio = STUDIO.with(|slot| slot.borrow().clone());
+        if let Some(studio) = studio {
+            let window = hwnd.0;
+            let _ = studio.upgrade_in_event_loop(move |ui| {
+                if taskbar_created {
+                    ui.invoke_taskbar_created();
+                } else if hotkey {
+                    let target = !current_muted(&ui);
+                    ui.invoke_set_muted(target, "atajo".into());
+                } else if menu {
+                    show_menu(HWND(window), &ui);
+                } else {
+                    restore_ui(&ui);
+                }
+            });
+        }
         return LRESULT(0);
     }
     DefWindowProcW(hwnd, message, wparam, lparam)

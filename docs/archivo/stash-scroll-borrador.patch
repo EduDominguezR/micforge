@@ -1,0 +1,590 @@
+diff --git a/src/ui/app.slint b/src/ui/app.slint
+index 3b92220..55f7c08 100644
+--- a/src/ui/app.slint
++++ b/src/ui/app.slint
+@@ -23,6 +23,7 @@ import { PresetSlot } from "preset-bar.slint";
+ import { AeroDeck } from "aero-deck.slint";
+ import { StudioDeck } from "studio-deck.slint";
+ import { StudioButton, StudioCheck, StudioInput } from "controls.slint";
++import { ThemedScrollView } from "themed-scrollbar.slint";
+ export { Theme, Dropdown }
+ export { TestState } from "teststate.slint";
+ export { Navigation } from "nav.slint";
+@@ -193,8 +194,12 @@ export component Studio inherits Window {
+         }
+         return false;
+     }
+-    changed config-open => { if root.config-open { advanced-keys.focus(); } }
+-    changed show-presets => { if root.show-presets { presets-keys.focus(); } }
++    changed config-open => {
++        if root.config-open { advanced-scroll.viewport-y = 0px; advanced-keys.focus(); }
++    }
++    changed show-presets => {
++        if root.show-presets { presets-scroll.viewport-y = 0px; presets-keys.focus(); }
++    }
+     changed installing-cable => {
+         if root.installing-cable { install-keys.focus(); }
+         else if root.config-open { advanced-keys.focus(); }
+@@ -294,6 +299,14 @@ export component Studio inherits Window {
+             VerticalLayout {
+                 min-width: 760px;
+                 spacing: 10px;
++                deck-scroll := Flickable {
++                    min-height: 0px;
++                    vertical-stretch: 1;
++                    viewport-width: self.width;
++                    viewport-height: max(self.height, deck-content.min-height);
++                    deck-content := VerticalLayout {
++                    width: parent.width;
++                    height: deck-scroll.viewport-height;
+                 if root.theme-index == 1: CyberDeck {
+                     eq-preset: root.eq-slot; mic-preset: root.mic-slot;
+                     select-preset(kind, index) => { root.select-preset(kind, index); }
+@@ -339,8 +352,11 @@ export component Studio inherits Window {
+                     change-gate(next) => { root.gate-changed(next); }
+                     toggle-mute => { root.toggle-mute(); }
+                 }
++                    }
++                }
+ 
+                 Card {
++                    vertical-stretch: 0;
+                     VerticalLayout {
+                         padding-left: 14px;
+                         padding-right: 14px;
+@@ -377,18 +393,33 @@ export component Studio inherits Window {
+     presets-keys := FocusScope {
+         visible: root.show-presets && !root.installing-cable;
+         enabled: self.visible;
+-        key-pressed(event) => { return root.back-key(event) ? accept : reject; }
+-        if root.show-presets: Rectangle {
+-        clip: true;
+-        VerticalLayout {
+-            min-width: 760px;
+-            padding: 20px;
+-            spacing: 10px;
+-            HorizontalLayout {
+-                alignment: space-between;
+-                Label { text: root.manage-kind == 0 ? "Presets de ecualizador" : "Presets de micrófono"; font-weight: 700; font-size: 22px; }
+-                StudioButton { text: "← Volver"; name: "Volver a la vista principal"; edge-solid: Theme.cut && !Theme.gamer; clicked => { root.nav-back(); } }
++        key-pressed(event) => {
++            if root.back-key(event) { return accept; }
++            if !Dropdown.open && self.has-focus {
++                if event.text == Key.Home { presets-scroll.viewport-y = 0px; return accept; }
++                if event.text == Key.End { presets-scroll.viewport-y = -presets-scroll.range; return accept; }
+             }
++            if !Dropdown.open && (event.text == Key.PageDown || event.text == Key.PageUp) {
++                presets-scroll.page(event.text == Key.PageDown);
++                return accept;
++            }
++            return reject;
++        }
++        HorizontalLayout {
++            x: 20px; y: 16px;
++            width: parent.width - 40px; height: 38px;
++            alignment: space-between;
++            Label { text: root.manage-kind == 0 ? "Presets de ecualizador" : "Presets de micrófono"; font-weight: 700; font-size: 22px; }
++            StudioButton { text: "← Volver"; name: "Volver a la vista principal"; edge-solid: Theme.cut && !Theme.gamer; clicked => { root.nav-back(); } }
++        }
++        presets-scroll := ThemedScrollView {
++        x: 20px; y: 64px;
++        width: parent.width - 40px; height: parent.height - self.y - 12px;
++        content-height: presets-content.min-height;
++        presets-content := VerticalLayout {
++            width: parent.width;
++            height: self.min-height;
++            spacing: 10px;
+             if root.manage-warning != "": Meta { text: root.manage-warning; wrap: word-wrap; }
+             StudioSelect {
+                 window-height: root.height;
+@@ -397,36 +428,36 @@ export component Studio inherits Window {
+                 enabled: root.manage-pending == 0;
+                 model: root.manage-kind == 0 ? root.eq-presets : root.mic-presets;
+                 current-index: root.manage-kind == 0 ? root.eq-preset-index : root.mic-preset-index;
++                focus-entered(y, h) => { presets-scroll.reveal(y, h); }
+             }
+             if root.manage-modified: Meta { text: "Modificado"; }
+             Meta { text: "Nombre para guardar, renombrar o duplicar"; }
+-            StudioInput { text <=> root.manage-name; placeholder: "Nombre de preset"; enabled: root.manage-writable && root.manage-pending == 0; }
+-            if root.manage-kind == 1: StudioCheck { text: "Incluir el EQ actual al guardar"; checked: root.manage-eq; enabled: root.manage-writable && root.manage-pending == 0; toggled(next) => { root.manage-eq = next; } }
++            StudioInput { text <=> root.manage-name; placeholder: "Nombre de preset"; enabled: root.manage-writable && root.manage-pending == 0; focus-entered(y, h) => { presets-scroll.reveal(y, h); } }
++            if root.manage-kind == 1: StudioCheck { text: "Incluir el EQ actual al guardar"; checked: root.manage-eq; enabled: root.manage-writable && root.manage-pending == 0; toggled(next) => { root.manage-eq = next; } focus-entered(y, h) => { presets-scroll.reveal(y, h); } }
+             HorizontalLayout {
+                 spacing: 8px;
+-                StudioButton { text: "Guardar como…"; enabled: root.manage-writable && root.manage-pending == 0; clicked => { root.preset-action(1, false); } }
+-                StudioButton { text: "Guardar cambios"; enabled: root.manage-writable && root.manage-user && root.manage-pending == 0; clicked => { root.preset-action(2, false); } }
+-                StudioButton { text: "Renombrar"; enabled: root.manage-writable && root.manage-user && root.manage-pending == 0; clicked => { root.preset-action(3, false); } }
+-                StudioButton { text: "Duplicar"; enabled: root.manage-writable && root.manage-saved && root.manage-pending == 0; clicked => { root.preset-action(4, false); } }
+-                StudioButton { text: "Eliminar…"; enabled: root.manage-writable && root.manage-user && root.manage-pending == 0; clicked => { root.preset-action(5, false); } }
++                StudioButton { text: "Guardar como…"; enabled: root.manage-writable && root.manage-pending == 0; clicked => { root.preset-action(1, false); } focus-entered(y, h) => { presets-scroll.reveal(y, h); } }
++                StudioButton { text: "Guardar cambios"; enabled: root.manage-writable && root.manage-user && root.manage-pending == 0; clicked => { root.preset-action(2, false); } focus-entered(y, h) => { presets-scroll.reveal(y, h); } }
++                StudioButton { text: "Renombrar"; enabled: root.manage-writable && root.manage-user && root.manage-pending == 0; clicked => { root.preset-action(3, false); } focus-entered(y, h) => { presets-scroll.reveal(y, h); } }
++                StudioButton { text: "Duplicar"; enabled: root.manage-writable && root.manage-saved && root.manage-pending == 0; clicked => { root.preset-action(4, false); } focus-entered(y, h) => { presets-scroll.reveal(y, h); } }
++                StudioButton { text: "Eliminar…"; enabled: root.manage-writable && root.manage-user && root.manage-pending == 0; clicked => { root.preset-action(5, false); } focus-entered(y, h) => { presets-scroll.reveal(y, h); } }
+             }
+-            StudioButton { text: "Restablecer de fábrica"; enabled: root.manage-pending == 0; clicked => { root.preset-action(6, false); } }
++            StudioButton { text: "Restablecer de fábrica"; enabled: root.manage-pending == 0; clicked => { root.preset-action(6, false); } focus-entered(y, h) => { presets-scroll.reveal(y, h); } }
+             Meta { text: "Ruta completa del archivo .toml para importar o exportar"; }
+-            StudioInput { text <=> root.manage-path; placeholder: "C:/Usuarios/.../mi-preset.toml"; enabled: root.manage-pending == 0; }
++            StudioInput { text <=> root.manage-path; placeholder: "C:/Usuarios/.../mi-preset.toml"; enabled: root.manage-pending == 0; focus-entered(y, h) => { presets-scroll.reveal(y, h); } }
+             HorizontalLayout {
+                 alignment: start;
+                 spacing: 8px;
+-                StudioButton { text: "Importar"; enabled: root.manage-writable && root.manage-pending == 0; clicked => { root.preset-action(7, false); } }
+-                StudioButton { text: "Exportar"; enabled: root.manage-saved && root.manage-pending == 0; clicked => { root.preset-action(8, false); } }
++                StudioButton { text: "Importar"; enabled: root.manage-writable && root.manage-pending == 0; clicked => { root.preset-action(7, false); } focus-entered(y, h) => { presets-scroll.reveal(y, h); } }
++                StudioButton { text: "Exportar"; enabled: root.manage-saved && root.manage-pending == 0; clicked => { root.preset-action(8, false); } focus-entered(y, h) => { presets-scroll.reveal(y, h); } }
+             }
+             Meta { text: root.manage-message; wrap: word-wrap; }
+             if root.manage-pending != 0: HorizontalLayout {
+                 alignment: start;
+                 spacing: 8px;
+-                StudioButton { text: "Confirmar"; primary: true; clicked => { root.preset-action(root.manage-pending, true); } }
+-                StudioButton { text: "Cancelar"; clicked => { root.manage-pending = 0; root.manage-message = ""; } }
++                StudioButton { text: "Confirmar"; primary: true; clicked => { root.preset-action(root.manage-pending, true); } focus-entered(y, h) => { presets-scroll.reveal(y, h); } }
++                StudioButton { text: "Cancelar"; clicked => { root.manage-pending = 0; root.manage-message = ""; } focus-entered(y, h) => { presets-scroll.reveal(y, h); } }
+             }
+-            Rectangle { vertical-stretch: 1; }
+         }
+         }
+     }
+@@ -448,35 +479,40 @@ export component Studio inherits Window {
+         border-width: 1px;
+         border-color: Theme.line;
+         advanced-keys := FocusScope {
++        enabled: root.config-open && !root.installing-cable;
+         key-pressed(event) => {
+             if root.back-key(event) { return accept; }
++            if !Dropdown.open && self.has-focus {
++                if event.text == Key.Home { advanced-scroll.viewport-y = 0px; return accept; }
++                if event.text == Key.End { advanced-scroll.viewport-y = -advanced-scroll.range; return accept; }
++            }
+             if !Dropdown.open && (event.text == Key.PageDown || event.text == Key.PageUp) {
+-                let step = event.text == Key.PageDown ? -240px : 240px;
+-                advanced-scroll.viewport-y = clamp(advanced-scroll.viewport-y + step, min(0px, advanced-scroll.height - advanced-scroll.viewport-height), 0px);
++                advanced-scroll.page(event.text == Key.PageDown);
+                 return accept;
+             }
+             return reject;
+         }
+-        advanced-scroll := Flickable {
+-        viewport-width: self.width;
+-        viewport-height: max(self.height, advanced-content.min-height);
++        HorizontalLayout {
++            x: 8px; y: 8px;
++            width: parent.width - 16px; height: 34px;
++            spacing: Theme.space-2;
++            StudioButton {
++                compact: true;
++                text: "← Volver";
++                name: "Volver a la vista principal";
++                edge-solid: Theme.cut && !Theme.gamer;
++                clicked => { root.nav-back(); }
++            }
++            Rectangle { horizontal-stretch: 1; }
++        }
++        advanced-scroll := ThemedScrollView {
++        x: 8px; y: 48px;
++        width: parent.width - 16px; height: parent.height - self.y - 8px;
++        content-height: advanced-content.min-height;
+         advanced-content := VerticalLayout {
+                             width: parent.width;
+-                            height: advanced-scroll.viewport-height;
++                            height: self.min-height;
+                             spacing: 10px;
+-                             HorizontalLayout {
+-                                 spacing: Theme.space-2;
+-                                 StudioButton {
+-                                     compact: true;
+-                                     text: "← Volver";
+-                                     name: "Volver a la vista principal";
+-                                     edge-solid: Theme.cut && !Theme.gamer;
+-                                     clicked => { root.nav-back(); }
+-                                 }
+-                                 Rectangle { horizontal-stretch: 1; }
+-                             }
+-
+-
+                             HorizontalLayout {
+                                 spacing: 12px;
+ 
+@@ -486,42 +522,47 @@ export component Studio inherits Window {
+                                         padding: 12px;
+                                         spacing: 6px;
+                                         Label { text: "Ruta de audio"; font-weight: 700; font-size: 16px; }
+-                                        StudioCheck { text: "Con Windows"; checked: root.start-with-windows; toggled(checked) => { root.change-start-with-windows(checked); } }
+-                                        StudioCheck { text: "Procesar al abrir"; checked: root.auto-start-audio; toggled(checked) => { root.change-auto-start(checked); } }
+-                                        StudioCheck { text: "Minimizar a bandeja"; checked: root.minimize-to-tray; toggled(checked) => { root.change-tray(checked); } }
+-                                        StudioCheck { text: "Silenciar con Ctrl+Mayús+M"; checked: root.mute-hotkey; toggled(checked) => { root.change-hotkey(checked); } }
+-                                        StudioCheck { text: "Cerrar a bandeja"; checked: root.close-to-tray; toggled(checked) => { root.change-close-to-tray(checked); } }
++                                         StudioCheck { text: "Con Windows"; checked: root.start-with-windows; toggled(checked) => { root.change-start-with-windows(checked); } focus-entered(y, h) => { advanced-scroll.reveal(y, h); } }
++                                         StudioCheck { text: "Procesar al abrir"; checked: root.auto-start-audio; toggled(checked) => { root.change-auto-start(checked); } focus-entered(y, h) => { advanced-scroll.reveal(y, h); } }
++                                         StudioCheck { text: "Minimizar a bandeja"; checked: root.minimize-to-tray; toggled(checked) => { root.change-tray(checked); } focus-entered(y, h) => { advanced-scroll.reveal(y, h); } }
++                                         StudioCheck { text: "Silenciar con Ctrl+Mayús+M"; checked: root.mute-hotkey; toggled(checked) => { root.change-hotkey(checked); } focus-entered(y, h) => { advanced-scroll.reveal(y, h); } }
++                                         StudioCheck { text: "Cerrar a bandeja"; checked: root.close-to-tray; toggled(checked) => { root.change-close-to-tray(checked); } focus-entered(y, h) => { advanced-scroll.reveal(y, h); } }
+                                         Meta { text: "Micrófono físico"; }
+                                         StudioSelect {
+                                             window-height: root.height;
+                                             model: root.inputs; current-index: root.input-index;
+                                             name: "Micrófono";
+-                                            owner: DropdownOwner.mic;
+-                                            enabled: !root.running;
++                                             owner: DropdownOwner.mic;
++                                             enabled: !root.running;
++                                             focus-entered(y, h) => { advanced-scroll.reveal(y, h); }
+                                         }
+                                         Meta { text: "Salida virtual"; }
+                                         StudioSelect {
+                                             window-height: root.height;
+                                             model: root.cables; current-index: root.cable-index;
+                                             name: "Cable virtual";
+-                                            owner: DropdownOwner.cable;
+-                                            enabled: !root.running;
++                                             owner: DropdownOwner.cable;
++                                             enabled: !root.running;
++                                             focus-entered(y, h) => { advanced-scroll.reveal(y, h); }
+                                         }
+                                         if !root.has-cable && !root.installing-cable: StudioButton {
+                                             compact: true;
+-                                            text: "VB-CABLE no instalado · Descargar";
+-                                            clicked => { root.open-guide(); }
++                                             text: "VB-CABLE no instalado · Descargar";
++                                             clicked => { root.open-guide(); }
++                                             focus-entered(y, h) => { advanced-scroll.reveal(y, h); }
+                                         }
+                                         if !root.has-cable && root.installing-cable: Meta { text: "Instalando VB-CABLE…"; }
+                                         if root.show-reboot: StudioButton {
+                                             compact: true;
+-                                            text: "Reiniciar ahora";
+-                                            clicked => { root.reboot-now(); }
++                                             text: "Reiniciar ahora";
++                                             clicked => { root.reboot-now(); }
++                                             focus-entered(y, h) => { advanced-scroll.reveal(y, h); }
+                                         }
+                                         if root.has-cable: StudioButton {
+                                             compact: true;
+-                                            text: "Desinstalar cable";
+-                                            clicked => { root.uninstall-cable(); }
++                                             text: "Desinstalar cable";
++                                             clicked => { root.uninstall-cable(); }
++                                             focus-entered(y, h) => { advanced-scroll.reveal(y, h); }
+                                         }
+                                         if root.has-cable: Meta {
+                                             text: "En Discord, Chrome u OBS, selecciona CABLE Output como micrófono.";
+@@ -532,13 +573,14 @@ export component Studio inherits Window {
+                                             window-height: root.height;
+                                             model: root.headphones; current-index: root.headphone-index;
+                                             name: "Audífonos";
+-                                            owner: DropdownOwner.headphones;
+-                                            enabled: !root.running;
++                                             owner: DropdownOwner.headphones;
++                                             enabled: !root.running;
++                                             focus-entered(y, h) => { advanced-scroll.reveal(y, h); }
+                                         }
+                                         HorizontalLayout {
+                                             spacing: 8px;
+-                                            StudioCheck { text: "Escucharme"; checked: root.monitor; toggled(checked) => { root.toggle-monitor(); } }
+-                                            StudioButton { compact: true; text: "Actualizar"; enabled: !root.running; clicked => { root.refresh-devices(); } }
++                                             StudioCheck { text: "Escucharme"; checked: root.monitor; toggled(checked) => { root.toggle-monitor(); } focus-entered(y, h) => { advanced-scroll.reveal(y, h); } }
++                                             StudioButton { compact: true; text: "Actualizar"; enabled: !root.running; clicked => { root.refresh-devices(); } focus-entered(y, h) => { advanced-scroll.reveal(y, h); } }
+                                         }
+                                         HorizontalLayout {
+                                             spacing: 8px;
+@@ -546,11 +588,13 @@ export component Studio inherits Window {
+                                                 text: root.running ? "Detener" : root.retrying ? "Cancelar reintentos" : "Iniciar";
+                                                 enabled: root.running || root.retrying || root.has-cable;
+                                                 primary: !root.running;
+-                                                clicked => { root.toggle-engine(); }
++                                                 clicked => { root.toggle-engine(); }
++                                                 focus-entered(y, h) => { advanced-scroll.reveal(y, h); }
+                                             }
+                                             StudioButton {
+                                                 text: root.muted ? "Reactivar" : "Silenciar";
+-                                                clicked => { root.toggle-mute(); }
++                                                 clicked => { root.toggle-mute(); }
++                                                 focus-entered(y, h) => { advanced-scroll.reveal(y, h); }
+                                             }
+                                         }
+                                         Meta { text: "Latencia · " + (root.latency == "" ? "—" : root.latency); }
+@@ -569,11 +613,12 @@ export component Studio inherits Window {
+                                             for enabled[index] in root.stage-values: StudioCheck {
+                                                 checked: enabled;
+                                                 text: root.stage-labels[index];
+-                                                toggled(checked) => { root.stage-changed(index, checked); }
++                                                 toggled(checked) => { root.stage-changed(index, checked); }
++                                                 focus-entered(y, h) => { advanced-scroll.reveal(y, h); }
+                                             }
+                                             if root.theme-index != 0: HorizontalLayout {
+                                                 Meta { text: "Supresión " + Math.round(root.denoise-percent) + "%"; }
+-                                                StudioSlider { name: "Intensidad de supresión"; maximum: 100; step: 1; value: root.denoise-percent; changed(value) => { root.denoise-changed(value); } }
++                                                 StudioSlider { name: "Intensidad de supresión"; maximum: 100; step: 1; value: root.denoise-percent; changed(value) => { root.denoise-changed(value); } focus-entered(y, h) => { advanced-scroll.reveal(y, h); } }
+                                             }
+                                         }
+                                     }
+@@ -589,7 +634,8 @@ export component Studio inherits Window {
+                                                     name: ["Umbral compresor", "Ratio compresor", "Ataque compresor", "Liberación compresor"][index];
+                                                     minimum: [-60, 1, 0.2, 5][index]; maximum: [0, 20, 100, 2000][index];
+                                                     step: [0.5, 0.1, 0.2, 5][index]; value: value;
+-                                                    changed(next) => { root.dynamics-changed(index, next); }
++                                                     changed(next) => { root.dynamics-changed(index, next); }
++                                                     focus-entered(y, h) => { advanced-scroll.reveal(y, h); }
+                                                 }
+                                             }
+                                             for value[index] in root.mic-extra: VerticalLayout {
+@@ -599,7 +645,8 @@ export component Studio inherits Window {
+                                                     name: ["Paso alto", "Cierre gate", "Compensación", "Techo del limitador"][index];
+                                                     minimum: [20, -95, 0, -18][index]; maximum: [300, -6, 20, -0.1][index];
+                                                     step: [1, 0.5, 0.5, 0.1][index]; value: value;
+-                                                    changed(next) => { root.extra-changed(index, next); }
++                                                     changed(next) => { root.extra-changed(index, next); }
++                                                     focus-entered(y, h) => { advanced-scroll.reveal(y, h); }
+                                                 }
+                                             }
+                                         }
+@@ -611,9 +658,10 @@ export component Studio inherits Window {
+                                 Meta { text: root.diagnostics; overflow: elide; horizontal-stretch: 1; }
+                                 if root.theme-index == 1: StudioButton {
+                                     compact: true; text: "TEST CYBER";
+-                                    clicked => { root.test-cyber(); }
++                                     clicked => { root.test-cyber(); }
++                                     focus-entered(y, h) => { advanced-scroll.reveal(y, h); }
+                                 }
+-                                StudioButton { compact: true; text: "Medir RAM"; clicked => { root.measure(); } }
++                                 StudioButton { compact: true; text: "Medir RAM"; clicked => { root.measure(); } focus-entered(y, h) => { advanced-scroll.reveal(y, h); } }
+                             }
+                         }
+         }
+diff --git a/src/ui/controls.slint b/src/ui/controls.slint
+index 16e306d..09ac40d 100644
+--- a/src/ui/controls.slint
++++ b/src/ui/controls.slint
+@@ -15,6 +15,7 @@ export component StudioButton inherits Rectangle {
+     property <bool> t-focus: keys.has-focus || root.test-state == 2;
+     property <bool> t-disabled: !root.enabled || root.test-state == 3;
+     callback clicked();
++    callback focus-entered(length, length);
+ 
+     min-height: root.compact ? 30px : 36px;
+     min-width: label.preferred-width + (root.compact ? 20px : 30px);
+@@ -77,6 +78,7 @@ export component StudioButton inherits Rectangle {
+     }
+     keys := FocusScope {
+         enabled: root.enabled;
++        focus-gained(reason) => { root.focus-entered(root.absolute-position.y, root.height); }
+         key-pressed(event) => {
+             if event.text == " " || event.text == Key.Return { root.clicked(); return accept; }
+             return reject;
+@@ -94,6 +96,7 @@ export component StudioCheck inherits Rectangle {
+     in property <bool> enabled: true;
+     in-out property <bool> checked: false;
+     callback toggled(bool);
++    callback focus-entered(length, length);
+ 
+     height: 28px;
+     min-width: 40px + label.preferred-width + 8px;
+@@ -155,6 +158,7 @@ export component StudioCheck inherits Rectangle {
+     }
+     keys := FocusScope {
+         enabled: root.enabled;
++        focus-gained(reason) => { root.focus-entered(root.absolute-position.y, root.height); }
+         key-pressed(event) => {
+             if event.text == " " || event.text == Key.Return {
+                 root.toggled(!root.checked);
+@@ -178,6 +182,7 @@ export component StudioInput inherits Rectangle {
+     in property <bool> enabled: true;
+     in-out property <string> text;
+     callback edited(string);
++    callback focus-entered(length, length);
+     accessible-role: text-input;
+     accessible-label: root.placeholder;
+ 
+@@ -201,6 +206,9 @@ export component StudioInput inherits Rectangle {
+         overflow: elide;
+     }
+     field := TextInput {
++        changed has-focus => {
++            if self.has-focus { root.focus-entered(root.absolute-position.y, root.height); }
++        }
+         x: 10px;
+         y: 0px;
+         width: parent.width - 20px;
+diff --git a/src/ui/select.slint b/src/ui/select.slint
+index 36e477d..a56ed1d 100644
+--- a/src/ui/select.slint
++++ b/src/ui/select.slint
+@@ -18,6 +18,7 @@ export component StudioSelect inherits Rectangle {
+     property <string> choice: root.current-index >= 0 && root.current-index < root.model.length
+         ? root.model[root.current-index] : "Seleccionar";
+     property <bool> cut: root.cut-style || Theme.cut;
++    callback focus-entered(length, length);
+     property <int> focus-tick: Dropdown.focus-request;
+     changed focus-tick => {
+         if (!Dropdown.open && Dropdown.return-owner == root.owner) { focus.focus(); }
+@@ -94,6 +95,7 @@ export component StudioSelect inherits Rectangle {
+         width: 100%;
+         height: 100%;
+         enabled: root.enabled;
++        focus-gained(reason) => { root.focus-entered(root.absolute-position.y, root.height); }
+         key-pressed(event) => {
+             if root.model.length == 0 { return reject; }
+             if !Dropdown.open {
+diff --git a/src/ui/slider.slint b/src/ui/slider.slint
+index d17e829..775059c 100644
+--- a/src/ui/slider.slint
++++ b/src/ui/slider.slint
+@@ -10,6 +10,7 @@ export component StudioSlider inherits Rectangle {
+     property <float> drag-value;
+     in-out property <float> value: 0;
+     callback changed(float);
++    callback focus-entered(length, length);
+     min-height: 30px;
+     min-width: root.mode == 0 ? 24px : 0px;
+     accessible-role: slider;
+@@ -132,6 +133,7 @@ export component StudioSlider inherits Rectangle {
+     }
+ 
+     keys := FocusScope {
++        focus-gained(reason) => { root.focus-entered(root.absolute-position.y, root.height); }
+         key-pressed(event) => {
+             if event.text == Key.LeftArrow || event.text == Key.DownArrow { root.commit(root.value - root.step); return accept; }
+             if event.text == Key.RightArrow || event.text == Key.UpArrow { root.commit(root.value + root.step); return accept; }
+diff --git a/src/ui/theme.slint b/src/ui/theme.slint
+index 7aca974..5f7d38a 100644
+--- a/src/ui/theme.slint
++++ b/src/ui/theme.slint
+@@ -41,4 +41,8 @@ export global Theme {
+     out property <color> gamer-key-muted-top: root.panel.mix(root.danger, 0.88);
+     out property <color> gamer-key-pressed: root.panel.mix(root.bg, 0.75);
+     out property <color> cut-slider-track: #222222;
++    out property <color> scroll-rail: root.gamer ? root.bg : root.cut ? root.menu-bg : root.line.with-alpha(0.40);
++    out property <color> scroll-thumb: root.cut ? root.cut-accent-ink : root.aura-accent-ink;
++    out property <color> scroll-thumb-hover: root.scroll-thumb.mix(root.text, 0.88);
++    out property <color> scroll-thumb-pressed: root.warm || root.anime ? root.scroll-thumb : root.accent;
+ }
+diff --git a/src/ui/themed-scrollbar.slint b/src/ui/themed-scrollbar.slint
+new file mode 100644
+index 0000000..1e5a26f
+--- /dev/null
++++ b/src/ui/themed-scrollbar.slint
+@@ -0,0 +1,121 @@
++import { Theme } from "theme.slint";
++
++export component ThemedScrollbar inherits Rectangle {
++    in-out property <length> viewport-y;
++    in property <length> viewport-height;
++    in property <length> view-height;
++    property <length> range: max(0px, root.viewport-height - root.view-height);
++    property <length> thumb-height: min(root.height, max(28px, root.height * root.view-height / max(1px, root.viewport-height)));
++    property <length> travel: max(0px, root.height - root.thumb-height);
++    property <length> thumb-y: root.travel * clamp(-root.viewport-y / max(1px, root.range), 0, 1);
++    property <length> grab-offset;
++    property <bool> over-thumb: mouse.has-hover && mouse.mouse-y >= root.thumb-y && mouse.mouse-y <= root.thumb-y + root.thumb-height;
++
++    visible: root.range > 0px;
++    forward-focus: keys;
++    // Slint 1.13.1 no expone un rol de barra de desplazamiento.
++    accessible-role: slider;
++    accessible-label: "Desplazamiento vertical";
++    accessible-value: round(-root.viewport-y / 1px);
++    accessible-value-minimum: 0;
++    accessible-value-maximum: round(root.range / 1px);
++    accessible-value-step: 36;
++    accessible-enabled: root.visible;
++    accessible-action-increment => { root.move-to(root.viewport-y - 36px); }
++    accessible-action-decrement => { root.move-to(root.viewport-y + 36px); }
++    accessible-action-set-value(value) => {
++        if value.is-float() { root.move-to(-value.to-float() * 1px); }
++    }
++
++    function move-to(y: length) { root.viewport-y = clamp(y, -root.range, 0px); }
++    function drag-to(y: length) {
++        if root.travel > 0px { root.move-to(-root.range * (y - root.grab-offset) / root.travel); }
++    }
++
++    Rectangle {
++        width: 12px;
++        height: parent.height;
++        border-radius: Theme.cut ? 0px : 6px;
++        border-width: keys.has-focus ? 2px : 1px;
++        border-color: keys.has-focus ? Theme.text : Theme.quiet;
++        background: Theme.scroll-rail;
++        for i in (Theme.cut && !Theme.gamer ? 9 : 0): Rectangle {
++            x: 1px; y: (i + 1) * (parent.height - 1px) / 10;
++            width: 3px; height: 1px;
++            background: Theme.quiet;
++        }
++    }
++
++    Rectangle {
++        y: root.thumb-y;
++        width: root.over-thumb || mouse.pressed ? 10px : 8px;
++        height: root.thumb-height;
++        border-radius: Theme.gamer ? 2px : Theme.cut ? 0px : self.width / 2;
++        border-width: Theme.cut ? 1px : 0px;
++        border-color: Theme.gamer ? Theme.accent : Theme.scroll-thumb;
++        background: Theme.gamer
++            ? @linear-gradient(180deg, mouse.pressed ? Theme.gamer-key-pressed : Theme.gamer-key-top, Theme.bg)
++            : mouse.pressed ? Theme.scroll-thumb-pressed
++            : root.over-thumb ? Theme.scroll-thumb-hover : Theme.scroll-thumb;
++        animate background { duration: 100ms; }
++    }
++
++    keys := FocusScope {
++        enabled: root.visible;
++        key-pressed(event) => {
++            if event.text == Key.Home { root.move-to(0px); return accept; }
++            if event.text == Key.End { root.move-to(-root.range); return accept; }
++            if event.text == Key.PageUp { root.move-to(root.viewport-y + root.view-height * 0.85); return accept; }
++            if event.text == Key.PageDown { root.move-to(root.viewport-y - root.view-height * 0.85); return accept; }
++            if event.text == Key.UpArrow { root.move-to(root.viewport-y + 36px); return accept; }
++            if event.text == Key.DownArrow { root.move-to(root.viewport-y - 36px); return accept; }
++            return reject;
++        }
++    }
++    mouse := TouchArea {
++        enabled: root.visible;
++        mouse-cursor: MouseCursor.pointer;
++        pointer-event(event) => {
++            if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
++                keys.focus();
++                root.grab-offset = root.over-thumb ? self.mouse-y - root.thumb-y : root.thumb-height / 2;
++                root.drag-to(self.mouse-y);
++            }
++        }
++        moved => { if self.pressed { root.drag-to(self.mouse-y); } }
++        scroll-event(event) => {
++            if event.delta-y == 0px { return reject; }
++            root.move-to(root.viewport-y + event.delta-y);
++            return accept;
++        }
++    }
++}
++
++export component ThemedScrollView inherits Rectangle {
++    in property <length> content-height;
++    in-out property <length> viewport-y <=> flick.viewport-y;
++    out property <length> range: max(0px, root.content-height - root.height);
++
++    function scroll-to(y: length) { root.viewport-y = clamp(y, -root.range, 0px); }
++    public function page(down: bool) { root.scroll-to(root.viewport-y + root.height * (down ? -0.85 : 0.85)); }
++    public function reveal(y: length, height: length) {
++        let top = y - flick.absolute-position.y;
++        let bottom = top + height;
++        if top < 0px { root.scroll-to(root.viewport-y - top); }
++        else if bottom > flick.height { root.scroll-to(root.viewport-y + flick.height - bottom); }
++    }
++
++    flick := Flickable {
++        width: max(0px, parent.width - 18px);
++        viewport-width: self.width;
++        viewport-height: max(self.height, root.content-height);
++        @children
++    }
++    ThemedScrollbar {
++        x: flick.width;
++        width: parent.width - flick.width;
++        viewport-y <=> flick.viewport-y;
++        viewport-height: flick.viewport-height;
++        view-height: flick.height;
++    }
++}

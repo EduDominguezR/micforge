@@ -7,6 +7,8 @@ export global Theme {
     in property <color> line: #414550;
     in property <color> accent: #ffa9cb;
     in property <bool> accent-bright: true;
+    in property <color> on-accent: #000000;
+    in property <color> on-accent-disabled: #000000;
     out property <color> primary-bg: root.cut || root.gamer ? root.accent : root.secondary.mix(root.accent, 0.22);
     out property <color> highlight-bg: root.cut ? root.accent : root.accent.mix(root.menu-bg, 0.82);
     in property <color> primary-text: black;

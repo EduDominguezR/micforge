@@ -9,7 +9,7 @@ markers = ("\u00c3\u00a1", "\u00c3\u00a9", "\u00c3\u00b1", "\u00c3\u00b3", "\u00
 errors = []
 for name in paths.decode("utf-8").split("\0"):
     path = root / name
-    if name.startswith("tools/archivo/") or path.suffix not in extensions:
+    if name.startswith(("tools/archivo/", "docs/archivo/")) or path.suffix not in extensions:
         continue
     try:
         lines = path.read_text(encoding="utf-8-sig").splitlines()

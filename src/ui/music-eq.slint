@@ -1,0 +1,182 @@
+import { Theme } from "theme.slint";
+import { StudioButton, StudioCheck, StudioInput } from "controls.slint";
+import { StudioSlider } from "slider.slint";
+import { StudioSelect } from "select.slint";
+import { DropdownOwner } from "dropdown.slint";
+
+export struct MusicView {
+    status: string,
+    action-label: string,
+    action-kind: int,
+    detail: string,
+    outputs: [string],
+    selected: int,
+    profiles: [string],
+    profile: int,
+    values: [float],
+    bands: [bool],
+    automatic: bool,
+    attenuation: float,
+    active: bool,
+    device-command: string,
+    follow-default: bool,
+    troubleshooting: bool,
+    manual: bool,
+    blocked: bool,
+    checking: bool,
+    question: bool,
+    verified: bool,
+    capture-warning: string,
+}
+
+component MusicLabel inherits Text {
+    color: Theme.text;
+    font-family: Theme.family;
+    font-size: 13px;
+    wrap: word-wrap;
+    vertical-alignment: center;
+}
+
+export component MusicEq inherits VerticalLayout {
+    in property <length> window-height;
+    in property <MusicView> view;
+    callback action(int, int, float, string);
+    property <bool> editable: !root.view.blocked && !root.view.checking;
+    spacing: 7px;
+
+    MusicLabel { text: "Ecualiza el audio que se reproduce en Windows sin utilizar un cable virtual adicional."; }
+    HorizontalLayout {
+        spacing: 8px;
+        StudioCheck {
+            text: "EQ de música"; checked: root.view.active; enabled: root.editable;
+            toggled(on) => { root.action(3, 0, on ? 1 : 0, ""); }
+        }
+        MusicLabel { text: root.view.status; horizontal-stretch: 1; }
+        if root.view.action-kind != 0: StudioButton {
+            text: root.view.action-label; compact: true; enabled: root.editable;
+            clicked => { root.action(root.view.action-kind, 0, 0, ""); }
+        }
+        StudioButton {
+            text: root.view.troubleshooting ? "Ocultar detalles" : "Solución de problemas";
+            compact: true;
+            clicked => { root.action(16, 0, 0, ""); }
+        }
+    }
+    if root.view.troubleshooting: VerticalLayout {
+        spacing: 6px;
+        MusicLabel { text: root.view.detail; font-size: 12px; }
+        if root.view.manual: MusicLabel {
+            text: "Si el Device automático no aparece, pega aquí el del configurador de Equalizer APO.";
+            font-size: 12px;
+        }
+        if root.view.manual: StudioInput {
+            placeholder: "Pega Device: desde el configurador de Equalizer APO";
+            min-width: 310px;
+            text: root.view.device-command; enabled: root.editable;
+            edited(value) => { root.action(2, 0, 0, value); }
+        }
+    }
+    HorizontalLayout {
+        spacing: 6px;
+        StudioSelect {
+            name: "Salida de música"; owner: DropdownOwner.music-device;
+            window-height: root.window-height;
+            model: root.view.outputs; current-index: root.view.selected; enabled: root.editable;
+        }
+        if !root.view.troubleshooting: MusicLabel {
+            text: root.view.device-command != "" ? root.view.device-command : "Sin Device verificado";
+            horizontal-stretch: 1; overflow: elide;
+        }
+        StudioSelect {
+            name: "Perfil de música"; owner: DropdownOwner.music-profile;
+            window-height: root.window-height;
+            model: root.view.profiles; current-index: root.view.profile; enabled: root.editable;
+        }
+    }
+    if root.view.capture-warning != "": Text {
+        text: root.view.capture-warning;
+        color: Theme.danger;
+        font-family: Theme.family;
+        font-size: 12px;
+        wrap: word-wrap;
+    }
+    HorizontalLayout {
+        spacing: 8px;
+        StudioCheck {
+            text: "Seguir el dispositivo predeterminado"; checked: root.view.follow-default;
+            enabled: root.editable;
+            toggled(on) => { root.action(17, 0, on ? 1 : 0, ""); }
+        }
+    }
+    HorizontalLayout {
+        spacing: 5px;
+        for gain[i] in root.view.values: VerticalLayout {
+            spacing: 2px;
+            property <string> hz: ["31", "62", "125", "250", "500", "1 k", "2 k", "4 k", "8 k", "16 k"][i] + " Hz";
+            MusicLabel { text: parent.hz; horizontal-alignment: center; }
+            MusicLabel { text: (gain > 0 ? "+" : "") + gain + " dB"; horizontal-alignment: center; }
+            StudioSlider {
+                name: "Música, " + parent.hz; mode: 1; min-height: 76px; maximum: 12; minimum: -12;
+                value: gain; enabled: root.editable && root.view.bands[i];
+                changed(next) => { root.action(4, i, next, ""); }
+            }
+            StudioCheck {
+                text: root.view.bands[i] ? "Sí" : "No";
+                accessible-label: "Activar banda " + parent.hz;
+                checked: root.view.bands[i]; enabled: root.editable;
+                toggled(on) => { root.action(5, i, on ? 1 : 0, ""); }
+            }
+        }
+    }
+    HorizontalLayout {
+        spacing: 8px;
+        for caption[i] in ["Graves", "Medios", "Agudos"]: VerticalLayout {
+            horizontal-stretch: 1;
+            property <float> mean: root.view.values.length >= 10
+                ? i == 0 ? (root.view.values[0] + root.view.values[1] + root.view.values[2]) / 3
+                : i == 1 ? (root.view.values[3] + root.view.values[4] + root.view.values[5] + root.view.values[6]) / 4
+                : (root.view.values[7] + root.view.values[8] + root.view.values[9]) / 3
+                : 0;
+            MusicLabel { text: caption; }
+            StudioSlider {
+                name: caption; minimum: -12; maximum: 12; value: parent.mean; enabled: root.editable;
+                changed(next) => { root.action(15, i, next, ""); }
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 2;
+            MusicLabel { text: "Preamp / Atenuación: " + root.view.attenuation + " dB"; }
+            StudioSlider {
+                name: "Atenuación manual"; minimum: -24; maximum: 0; value: root.view.attenuation;
+                enabled: root.editable && !root.view.automatic;
+                changed(next) => { root.action(7, 0, next, ""); }
+            }
+        }
+        StudioCheck {
+            text: "Auto"; checked: root.view.automatic; enabled: root.editable;
+            horizontal-stretch: 0;
+            toggled(on) => { root.action(6, 0, on ? 1 : 0, ""); }
+        }
+    }
+    HorizontalLayout {
+        spacing: 8px;
+        StudioButton {
+            text: "Restablecer"; compact: true; enabled: root.editable;
+            preset-role: secondary;
+            clicked => { root.action(8, 0, 0, ""); }
+        }
+        if root.view.question: MusicLabel {
+            text: "¿El primer tono se oyó más bajo que el segundo?";
+            horizontal-stretch: 1;
+        }
+        if root.view.question: StudioButton {
+            text: "Sí"; compact: true; clicked => { root.action(12, 0, 1, ""); }
+        }
+        if root.view.question: StudioButton {
+            text: "No"; compact: true; clicked => { root.action(12, 0, 0, ""); }
+        }
+    }
+    MusicLabel {
+        text: "ASIO y el modo exclusivo pueden omitir el EQ. En Windows 11, activa las mejoras de audio. Una actualización puede requerir volver a registrar la salida en Equalizer APO. Para quitarlo, usa su desinstalador.";
+    }
+}

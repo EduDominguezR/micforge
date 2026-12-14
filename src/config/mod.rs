@@ -56,7 +56,7 @@ impl Default for Dsp {
     }
 }
 
-#[derive(Clone, Default, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
     pub theme: usize,
@@ -73,6 +73,19 @@ pub struct Config {
     pub mic_preset: crate::presets::Selection,
     pub audio: Audio,
     pub dsp: Dsp,
+    pub music: crate::music::Music,
+    pub setup: Setup,
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Setup {
+    pub completed: bool,
+    pub pending_post_reboot: bool,
+    pub trusted_vb_cert_installed: bool,
+    pub vbcable_installed_by_micforge: bool,
+    pub eapo_installed_by_micforge: bool,
+    pub dismissed: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -82,8 +95,11 @@ pub struct Audio {
     pub cable: String,
     pub monitor_device: String,
     pub auto_reconnect: bool,
+    pub first_probe_done: bool,
     pub strongest_channel: bool,
     pub playback_buffer_ms: u32,
+    /// Subida automática vista en una sesión, pendiente de repetirse en otra.
+    pub pending_buffer_ms: u32,
 }
 
 impl Default for Audio {
@@ -92,9 +108,51 @@ impl Default for Audio {
             input: String::new(),
             cable: String::new(),
             monitor_device: String::new(),
-            auto_reconnect: false,
+            auto_reconnect: true,
+            first_probe_done: false,
             strongest_channel: false,
-            playback_buffer_ms: 15,
+            playback_buffer_ms: 35,
+            pending_buffer_ms: 0,
+        }
+    }
+}
+
+impl Audio {
+    /// A raise becomes the persisted target only when the same target appears in
+    /// a second session; an isolated dropout leaves it pending.
+    pub fn confirm_buffer_raise(&mut self, next: u32) -> bool {
+        if next > self.playback_buffer_ms && self.pending_buffer_ms == next {
+            self.playback_buffer_ms = next;
+            self.pending_buffer_ms = 0;
+            true
+        } else {
+            if next > self.playback_buffer_ms {
+                self.pending_buffer_ms = next;
+            }
+            false
+        }
+    }
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            theme: 0,
+            variant: 0,
+            accent: 0,
+            theme_schema: 0,
+            start_with_windows: false,
+            auto_start_audio: true,
+            minimize_to_tray: false,
+            close_to_tray: false,
+            mute_hotkey: false,
+            config_open: false,
+            eq_preset: crate::presets::Selection::default(),
+            mic_preset: crate::presets::Selection::default(),
+            audio: Audio::default(),
+            dsp: Dsp::default(),
+            music: crate::music::Music::default(),
+            setup: Setup::default(),
         }
     }
 }
@@ -186,8 +244,22 @@ mod tests {
         crate::dsp::sanitize(&mut config.dsp);
         assert_eq!(config.dsp.gain, 20.0);
         assert_eq!(config.dsp.denoise_strength, 0.0);
-        assert_eq!(config.audio.playback_buffer_ms, 15);
+        assert_eq!(config.audio.playback_buffer_ms, 35);
         assert!(toml::from_str::<Config>("[dsp]\ngain='muy alto'").is_err());
+    }
+
+    #[test]
+    fn buffer_raise_persists_only_after_a_second_session() {
+        let mut first = Audio::default();
+        assert!(!first.confirm_buffer_raise(40));
+        assert_eq!(first.playback_buffer_ms, 35);
+        assert_eq!(first.pending_buffer_ms, 40);
+        let text = toml::to_string(&first).unwrap();
+        let mut second: Audio = toml::from_str(&text).unwrap();
+        assert!(second.confirm_buffer_raise(40));
+        assert_eq!(second.playback_buffer_ms, 40);
+        assert_eq!(second.pending_buffer_ms, 0);
+        assert!(!second.confirm_buffer_raise(40));
     }
 
     #[test]

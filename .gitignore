@@ -2,8 +2,9 @@
 /config.toml
 /dist/*.exe
 /dist/**/*.exe
+/dist/*.zip
 
 *.ppm
 medicion-*.csv
-Capturas/*.ppm
+Capturas/
 

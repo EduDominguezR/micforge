@@ -197,7 +197,7 @@ fn run_elevated(setup: &Path, parameters: &str) -> Result<u32, String> {
 fn wait_for_devices() -> bool {
     let deadline = Instant::now() + Duration::from_secs(30);
     while Instant::now() < deadline {
-        if crate::cable::installed().unwrap_or(false) {
+        if crate::cable::detect().state == super::CableState::Ready {
             return true;
         }
         std::thread::sleep(Duration::from_millis(500));
@@ -269,8 +269,13 @@ pub fn install_with_status(status: impl Fn(&'static str)) -> Result<(), String> 
         return Err(crate::cable::MANUAL_SETUP.into());
     }
     status("Detectando dispositivos de audio…");
-    if crate::cable::installed()? {
-        return Ok(());
+    match crate::cable::detect().state {
+        super::CableState::Ready => return Ok(()),
+        super::CableState::Missing => {}
+        super::CableState::DisabledOrHidden => {
+            return Err("El cable está instalado pero desactivado en Sonido".into())
+        }
+        super::CableState::Unknown(error) => return Err(error),
     }
     status("Esperando al instalador oficial de VB-Audio…");
     let first = launch_helper("install")?;

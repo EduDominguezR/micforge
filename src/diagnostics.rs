@@ -16,8 +16,9 @@ pub fn is_exiting() -> bool {
     EXITING.load(Relaxed)
 }
 
-pub fn install_panic_hook(path: PathBuf) {
+pub fn install_panic_hook(path: PathBuf, config_path: PathBuf) {
     std::panic::set_hook(Box::new(move |info| {
+        crate::music::recover_logged(&config_path);
         let location = info
             .location()
             .map(|location| {
@@ -169,7 +170,7 @@ pub fn set_autostart(enabled: bool) -> Result<(), Box<dyn std::error::Error>> {
         let exe = std::env::current_exe()?;
         let mut command = vec![u16::from(b'"')];
         command.extend(exe.as_os_str().encode_wide());
-        command.extend("\" --minimized".encode_utf16().chain(Some(0)));
+        command.extend("\" --autostart".encode_utf16().chain(Some(0)));
         unsafe {
             RegSetKeyValueW(
                 HKEY_CURRENT_USER,
