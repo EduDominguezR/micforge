@@ -1,15 +1,21 @@
 $ErrorActionPreference = "Stop"
-$src = (Resolve-Path ".").Path
-$mirror = Join-Path $env:TEMP "mfsrc"
-$targetDir = Join-Path $env:TEMP "mfbuild\target"
+$src = Split-Path -Parent $PSScriptRoot
+$mirror = 'C:\mfbuild\work'
+$targetDir = 'C:\mfbuild\target'
 
-robocopy $src $mirror /MIR /XD target .git dist /NFL /NDL /NJH /NJS | Out-Null
+robocopy $src $mirror /MIR /XD target .git dist Capturas /XF config.toml 'medicion-*.csv' /NFL /NDL /NJH /NJS | Out-Null
 if ($LASTEXITCODE -ge 8) { throw "robocopy fallo con codigo $LASTEXITCODE" }
+# La exclusión por nombre también alcanza la configuración versionada de Cargo.
+Copy-Item -LiteralPath (Join-Path $src '.cargo\config.toml') -Destination (Join-Path $mirror '.cargo\config.toml') -Force
 
 $env:CARGO_TARGET_DIR = $targetDir
-cargo build --release --manifest-path (Join-Path $mirror "Cargo.toml")
-if ($LASTEXITCODE -ne 0) { throw "cargo build --release fallo" }
-
-New-Item -ItemType Directory -Force -Path "dist" | Out-Null
-Copy-Item (Join-Path $targetDir "release\micforge.exe") "dist\MicForge.exe" -Force
-Write-Host "Compilado en dist\MicForge.exe"
+$env:CARGO_INCREMENTAL = '0'
+$env:CARGO_PROFILE_DEV_DEBUG = '0'
+Push-Location $mirror
+try {
+    cargo +stable-x86_64-pc-windows-gnu build --release --locked
+    if ($LASTEXITCODE -ne 0) { throw "cargo build --release fallo ($LASTEXITCODE)" }
+} finally {
+    Pop-Location
+}
+Write-Host "Compilado en $targetDir\release\micforge.exe"

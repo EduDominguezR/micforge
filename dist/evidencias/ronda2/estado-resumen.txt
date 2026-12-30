@@ -1,0 +1,4 @@
+﻿HEAD inicial: 0112472, sobre 95d55c6. dist/evidencias preexistía sin versionar.
+C: al inicio de ronda 2: 23283421184 bytes libres.
+El SHA-256 de la configuración real y del portable previo coincide con lo indicado.
+Descargas de ambos paquetes sin ejecución. Defender conservó los mismos 13 IDs.

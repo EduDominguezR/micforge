@@ -1,0 +1,9 @@
+Scan starting...
+Scan finished.
+Scanning C:\Users\reyes\AppData\Local\Temp\opencode\micforge\candidato-20261229-203416-596-17880\MicForge.exe found no threats.
+Scan starting...
+Scan finished.
+Scanning C:\Users\reyes\AppData\Local\Temp\opencode\micforge\candidato-20261229-203416-596-17880\MicForge-Portable.zip found no threats.
+Scan starting...
+Scan finished.
+Scanning C:\Users\reyes\AppData\Local\Temp\opencode\micforge\candidato-20261229-203416-596-17880\MicForge-Source.zip found no threats.

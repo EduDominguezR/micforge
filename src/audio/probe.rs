@@ -30,6 +30,7 @@ use windows::{
 };
 
 const FLOAT_GUID: GUID = GUID::from_u128(0x0000_0003_0000_0010_8000_00aa_0038_9b71);
+const PCM_GUID: GUID = GUID::from_u128(0x0000_0001_0000_0010_8000_00aa_0038_9b71);
 const WAVE_FORMAT_PCM: u32 = 1;
 const WAVE_FORMAT_IEEE_FLOAT: u32 = 3;
 const WAVE_FORMAT_EXTENSIBLE: u32 = 0xfffe;
@@ -43,6 +44,14 @@ const SKIP: Duration = Duration::from_millis(350);
 const WINDOW: Duration = Duration::from_millis(100);
 
 struct Com(bool);
+
+struct MixFormat(*mut WAVEFORMATEX);
+
+impl Drop for MixFormat {
+    fn drop(&mut self) {
+        unsafe { CoTaskMemFree(Some(self.0.cast::<c_void>())) };
+    }
+}
 
 impl Com {
     fn acquire() -> Result<Self, String> {
@@ -152,15 +161,15 @@ fn capture_tone(id: &str, cancel: &AtomicBool) -> Result<f32, String> {
         let client: IAudioClient = device
             .Activate(CLSCTX_INPROC_SERVER, None)
             .map_err(|e| e.to_string())?;
-        let format = client.GetMixFormat().map_err(|e| e.to_string())?;
-        let (rate, channels, kind) = parse_format(format)?;
+        let format = MixFormat(client.GetMixFormat().map_err(|e| e.to_string())?);
+        let (rate, channels, kind) = parse_format(format.0)?;
         client
             .Initialize(
                 AUDCLNT_SHAREMODE_SHARED,
                 AUDCLNT_STREAMFLAGS_LOOPBACK,
                 2_000_000,
                 0,
-                format,
+                format.0,
                 None,
             )
             .map_err(|e| e.to_string())?;
@@ -184,25 +193,30 @@ fn capture_tone(id: &str, cancel: &AtomicBool) -> Result<f32, String> {
                     .GetBuffer(&mut data, &mut frames, &mut flags, None, None)
                     .map_err(|e| e.to_string())?;
                 let silent = flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0;
-                if silent || data.is_null() {
+                let decoded = if silent {
                     mono.resize(mono.len() + frames as usize, 0.0);
+                    Ok(())
+                } else if data.is_null() {
+                    Err("WASAPI devolvió un paquete sin datos".into())
                 } else {
-                    let bytes = frames as usize * channels * kind.size();
-                    let slice = std::slice::from_raw_parts(data, bytes);
-                    for frame in slice.chunks_exact(channels * kind.size()) {
-                        let mut sum = 0.0_f32;
-                        for channel in 0..channels {
-                            sum += kind.read(frame, channel * kind.size());
+                    let stride = channels * kind.size();
+                    match (frames as usize)
+                        .checked_mul(stride)
+                        .filter(|size| *size <= isize::MAX as usize)
+                    {
+                        Some(bytes) => {
+                            let slice = std::slice::from_raw_parts(data, bytes);
+                            decode_frames(slice, kind, channels, &mut mono)
                         }
-                        mono.push(sum / channels as f32);
+                        None => Err("El paquete WASAPI supera el tamaño admitido".into()),
                     }
-                }
+                };
                 capture.ReleaseBuffer(frames).map_err(|e| e.to_string())?;
+                decoded?;
                 packet = capture.GetNextPacketSize().map_err(|e| e.to_string())?;
             }
         }
         client.Stop().map_err(|e| e.to_string())?;
-        CoTaskMemFree(Some(format.cast::<c_void>()));
         if cancelled {
             return Err(CANCELLED.into());
         }
@@ -254,14 +268,33 @@ impl Kind {
         }
     }
 
-    fn read(self, bytes: &[u8], offset: usize) -> f32 {
-        match self {
-            Self::F32 => f32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap()),
-            Self::I16 => {
-                i16::from_le_bytes(bytes[offset..offset + 2].try_into().unwrap()) as f32 / 32768.
-            }
+    fn read(self, bytes: &[u8]) -> Result<f32, String> {
+        match (self, bytes) {
+            (Self::F32, &[a, b, c, d]) => Ok(f32::from_le_bytes([a, b, c, d])),
+            (Self::I16, &[a, b]) => Ok(i16::from_le_bytes([a, b]) as f32 / 32768.),
+            _ => Err("La muestra WASAPI no coincide con el formato de mezcla".into()),
         }
     }
+}
+
+fn decode_frames(
+    bytes: &[u8],
+    kind: Kind,
+    channels: usize,
+    mono: &mut Vec<f32>,
+) -> Result<(), String> {
+    let mut frames = bytes.chunks_exact(channels * kind.size());
+    if !frames.remainder().is_empty() {
+        return Err("El paquete WASAPI contiene una trama incompleta".into());
+    }
+    for frame in &mut frames {
+        let mut sum = 0.0;
+        for sample in frame.chunks_exact(kind.size()) {
+            sum += kind.read(sample)?;
+        }
+        mono.push(sum / channels as f32);
+    }
+    Ok(())
 }
 
 unsafe fn parse_format(format: *const WAVEFORMATEX) -> Result<(u32, usize, Kind), String> {
@@ -280,7 +313,7 @@ unsafe fn parse_format(format: *const WAVEFORMATEX) -> Result<(u32, usize, Kind)
         let subformat = ptr::read_unaligned(bytes.add(24).cast::<GUID>());
         if subformat == FLOAT_GUID {
             Kind::F32
-        } else if subformat.data1 == WAVE_FORMAT_PCM {
+        } else if subformat == PCM_GUID {
             Kind::I16
         } else {
             return Err("Formato de mezcla no compatible".into());
@@ -290,5 +323,20 @@ unsafe fn parse_format(format: *const WAVEFORMATEX) -> Result<(u32, usize, Kind)
     } else {
         return Err("Formato de mezcla no compatible".into());
     };
+    if usize::from(format.wBitsPerSample) != kind.size() * 8
+        || usize::from(format.nBlockAlign) != channels * kind.size()
+    {
+        return Err("El tamaño de muestra WASAPI no coincide con el formato".into());
+    }
     Ok((rate, channels, kind))
+}
+
+#[cfg(test)]
+#[test]
+fn decodes_a_complete_frame_and_refuses_truncated_packets() {
+    let mut mono = Vec::new();
+    assert!(decode_frames(&[0, 0, 0], Kind::I16, 2, &mut mono).is_err());
+    assert!(mono.is_empty());
+    decode_frames(&[0, 64, 0, 0], Kind::I16, 2, &mut mono).unwrap();
+    assert_eq!(mono, [0.25]);
 }

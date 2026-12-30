@@ -156,6 +156,9 @@ impl Drop for Instance {
 
 #[cfg(windows)]
 pub fn set_autostart(enabled: bool) -> Result<(), Box<dyn std::error::Error>> {
+    if crate::isolated() {
+        return Ok(());
+    }
     use std::os::windows::ffi::OsStrExt;
     use windows::{
         core::w,

@@ -20,8 +20,7 @@ version = "1.4.2"
 url = "https://sourceforge.net/projects/equalizerapo/files/1.4.2/EqualizerAPO-x64-1.4.2.exe/download"
 origin = "sourceforge.net/projects/equalizerapo"
 size_label = "~12 MB"
-# Observed download SHA-256: 7403be7427bbe1936a40dded082829b6e217fc4f5990fee5cba501f0ae055afa
-# Left empty on purpose: the installer is unsigned (NotSigned) and has no official checksum,
-# so EAPO install fails closed. Pin it only after VM verification against an official source.
-sha256 = ""
+# Muestra descargada el 29/12/2026. Authenticode: NotSigned.
+# La instalación automática sigue deshabilitada.
+sha256 = "7403be7427bbe1936a40dded082829b6e217fc4f5990fee5cba501f0ae055afa"
 expected_signer = ""

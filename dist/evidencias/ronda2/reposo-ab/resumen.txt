@@ -1,0 +1,42 @@
+﻿reposo-1-A: 180.006 s; v├ílida=True; CPU equipo=0.0184%
+  ws: mediana=33402880, m├íximo=33476608, diferencia/min=2252725.56
+  private: mediana=9445376, m├íximo=9572352, diferencia/min=-55976.82
+  handles: mediana=215, m├íximo=218, diferencia/min=-2.33
+  threads: mediana=4, m├íximo=8, diferencia/min=-2.00
+  gdi: mediana=16, m├íximo=16, diferencia/min=0.00
+  user: mediana=16, m├íximo=17, diferencia/min=-0.33
+reposo-2-B: 180.039 s; v├ílida=True; CPU equipo=0.0184%
+  ws: mediana=32698368, m├íximo=33484800, diferencia/min=2009331.99
+  private: mediana=9437184, m├íximo=9568256, diferencia/min=-57331.48
+  handles: mediana=215, m├íximo=217, diferencia/min=-2.33
+  threads: mediana=4, m├íximo=8, diferencia/min=-2.00
+  gdi: mediana=16, m├íximo=16, diferencia/min=0.00
+  user: mediana=16, m├íximo=17, diferencia/min=-0.33
+reposo-3-A: 180.011 s; v├ílida=True; CPU equipo=0.0109%
+  ws: mediana=25743360, m├íximo=25817088, diferencia/min=5460.99
+  private: mediana=9273344, m├íximo=9400320, diferencia/min=-47783.64
+  handles: mediana=209, m├íximo=211, diferencia/min=-2.33
+  threads: mediana=4, m├íximo=8, diferencia/min=-2.00
+  gdi: mediana=16, m├íximo=16, diferencia/min=0.00
+  user: mediana=16, m├íximo=17, diferencia/min=-0.33
+reposo-4-B: 180.016 s; v├ílida=True; CPU equipo=0.0152%
+  ws: mediana=25800704, m├íximo=25874432, diferencia/min=-8191.29
+  private: mediana=9371648, m├íximo=9498624, diferencia/min=-58704.28
+  handles: mediana=209, m├íximo=211, diferencia/min=-2.33
+  threads: mediana=4, m├íximo=8, diferencia/min=-2.00
+  gdi: mediana=16, m├íximo=16, diferencia/min=0.00
+  user: mediana=16, m├íximo=17, diferencia/min=-0.33
+reposo-5-A: 180.016 s; v├ílida=True; CPU equipo=0.0206%
+  ws: mediana=25808896, m├íximo=25882624, diferencia/min=-4095.65
+  private: mediana=9396224, m├íximo=9527296, diferencia/min=-57339.06
+  handles: mediana=209, m├íximo=211, diferencia/min=-2.33
+  threads: mediana=4, m├íximo=8, diferencia/min=-2.00
+  gdi: mediana=16, m├íximo=16, diferencia/min=0.00
+  user: mediana=16, m├íximo=17, diferencia/min=-0.33
+reposo-6-B: 180.001 s; v├ílida=True; CPU equipo=0.0195%
+  ws: mediana=25780224, m├íximo=25858048, diferencia/min=-8191.94
+  private: mediana=9355264, m├íximo=9486336, diferencia/min=-58708.91
+  handles: mediana=209, m├íximo=211, diferencia/min=-2.33
+  threads: mediana=4, m├íximo=8, diferencia/min=-2.00
+  gdi: mediana=16, m├íximo=16, diferencia/min=0.00
+  user: mediana=16, m├íximo=17, diferencia/min=-0.33

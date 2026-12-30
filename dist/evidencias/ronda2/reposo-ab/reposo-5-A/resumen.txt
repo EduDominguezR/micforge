@@ -1,0 +1,3 @@
+InputTick antes del arranque=1049835109; duración objetivo=180 s; núcleos lógicos=8
+Ciclo=1; inicio_ms=239.5169; cierre_ms=102.5674; código=0; segundos=180.0155314; CPU_equipo_pct=0.020614540707347; contaminado=False; config_sha256=1F8EE55B389FA1F7067076AD30FB562B7D18499D0F19F4BB5C086E8324CE85DA; exe_sha256=850BF5CD5D8E5B8B0574D17D89B8AAE8EE7323871E04F4C2DB50165ABDFE5F49
+Eventos propios=0

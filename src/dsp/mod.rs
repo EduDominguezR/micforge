@@ -177,6 +177,31 @@ fn pack_gate(open: f32, close: f32) -> u32 {
 
 #[cfg(test)]
 #[test]
+fn synthetic_impulse_measures_dsp_delays_without_devices() {
+    for (attack, lookahead, delay_samples) in [(1.0, 1.0, 624), (6.0, 12.0, 1632)] {
+        let settings = Dsp {
+            enabled: [false; 7],
+            gate_attack: attack,
+            lookahead_ms: lookahead,
+            ..Dsp::default()
+        };
+        let mut processor = Processor::new(settings.clone());
+        let controls = Parameters::new(&settings);
+        let mut output = Vec::new();
+        for i in 0..2400 {
+            processor.push(if i == 0 { 0.5 } else { 0.0 }, &controls, |sample| {
+                output.push(sample);
+            });
+        }
+        assert_eq!(
+            output.iter().position(|sample| sample.abs() > 0.1),
+            Some(delay_samples)
+        );
+    }
+}
+
+#[cfg(test)]
+#[test]
 fn setters_bound_values_and_ignore_invalid_indices() {
     let params = Parameters::new(&Dsp::default());
     params.set_gain(f32::INFINITY);

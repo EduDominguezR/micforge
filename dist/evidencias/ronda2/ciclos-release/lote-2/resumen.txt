@@ -1,0 +1,150 @@
+InputTick antes del arranque=1049835109; duración objetivo=0 s; núcleos lógicos=8
+Ciclo=1; inicio_ms=276.9028; cierre_ms=53.3078; código=0; segundos=4.24E-05; CPU_equipo_pct=; contaminado=False; config_sha256=1F8EE55B389FA1F7067076AD30FB562B7D18499D0F19F4BB5C086E8324CE85DA; exe_sha256=5FF168036722AF63C18988F546727AA3987B9BEF85596757BCFB4D218256955B
+Eventos propios=0
+InputTick antes del arranque=1049835109; duración objetivo=0 s; núcleos lógicos=8
+Ciclo=2; inicio_ms=160.4074; cierre_ms=36.5396; código=0; segundos=2.63E-05; CPU_equipo_pct=; contaminado=False; config_sha256=1F8EE55B389FA1F7067076AD30FB562B7D18499D0F19F4BB5C086E8324CE85DA; exe_sha256=5FF168036722AF63C18988F546727AA3987B9BEF85596757BCFB4D218256955B
+Eventos propios=0
+InputTick antes del arranque=1049835109; duración objetivo=0 s; núcleos lógicos=8
+Ciclo=3; inicio_ms=143.8489; cierre_ms=30.1516; código=0; segundos=3.25E-05; CPU_equipo_pct=; contaminado=False; config_sha256=1F8EE55B389FA1F7067076AD30FB562B7D18499D0F19F4BB5C086E8324CE85DA; exe_sha256=5FF168036722AF63C18988F546727AA3987B9BEF85596757BCFB4D218256955B
+Eventos propios=0
+InputTick antes del arranque=1049835109; duración objetivo=0 s; núcleos lógicos=8
+Ciclo=4; inicio_ms=147.079; cierre_ms=28; código=0; segundos=3.9E-05; CPU_equipo_pct=; contaminado=False; config_sha256=1F8EE55B389FA1F7067076AD30FB562B7D18499D0F19F4BB5C086E8324CE85DA; exe_sha256=5FF168036722AF63C18988F546727AA3987B9BEF85596757BCFB4D218256955B
+Eventos propios=0
+InputTick antes del arranque=1049835109; duración objetivo=0 s; núcleos lógicos=8
+Ciclo=5; inicio_ms=149.4135; cierre_ms=41.4595; código=0; segundos=1.63E-05; CPU_equipo_pct=; contaminado=False; config_sha256=1F8EE55B389FA1F7067076AD30FB562B7D18499D0F19F4BB5C086E8324CE85DA; exe_sha256=5FF168036722AF63C18988F546727AA3987B9BEF85596757BCFB4D218256955B
+Eventos propios=0
+InputTick antes del arranque=1049835109; duración objetivo=0 s; núcleos lógicos=8
+Ciclo=6; inicio_ms=143.4377; cierre_ms=31.056; código=0; segundos=2.41E-05; CPU_equipo_pct=; contaminado=False; config_sha256=1F8EE55B389FA1F7067076AD30FB562B7D18499D0F19F4BB5C086E8324CE85DA; exe_sha256=5FF168036722AF63C18988F546727AA3987B9BEF85596757BCFB4D218256955B
+Eventos propios=0
+InputTick antes del arranque=1049835109; duración objetivo=0 s; núcleos lógicos=8
+Ciclo=7; inicio_ms=154.1217; cierre_ms=29.2832; código=0; segundos=2.13E-05; CPU_equipo_pct=; contaminado=False; config_sha256=1F8EE55B389FA1F7067076AD30FB562B7D18499D0F19F4BB5C086E8324CE85DA; exe_sha256=5FF168036722AF63C18988F546727AA3987B9BEF85596757BCFB4D218256955B
+Eventos propios=0
+InputTick antes del arranque=1049835109; duración objetivo=0 s; núcleos lógicos=8
+Ciclo=8; inicio_ms=152.7856; cierre_ms=42.5746; código=0; segundos=2.25E-05; CPU_equipo_pct=; contaminado=False; config_sha256=1F8EE55B389FA1F7067076AD30FB562B7D18499D0F19F4BB5C086E8324CE85DA; exe_sha256=5FF168036722AF63C18988F546727AA3987B9BEF85596757BCFB4D218256955B
+Eventos propios=0
+InputTick antes del arranque=1049835109; duración objetivo=0 s; núcleos lógicos=8
+Ciclo=9; inicio_ms=156.3951; cierre_ms=38.142; código=0; segundos=2.4E-05; CPU_equipo_pct=; contaminado=False; config_sha256=1F8EE55B389FA1F7067076AD30FB562B7D18499D0F19F4BB5C086E8324CE85DA; exe_sha256=5FF168036722AF63C18988F546727AA3987B9BEF85596757BCFB4D218256955B
+Eventos propios=0
+InputTick antes del arranque=1049835109; duración objetivo=0 s; núcleos lógicos=8
+Ciclo=10; inicio_ms=154.5735; cierre_ms=31.6018; código=0; segundos=3.17E-05; CPU_equipo_pct=; contaminado=False; config_sha256=1F8EE55B389FA1F7067076AD30FB562B7D18499D0F19F4BB5C086E8324CE85DA; exe_sha256=5FF168036722AF63C18988F546727AA3987B9BEF85596757BCFB4D218256955B
+Eventos propios=0
+InputTick antes del arranque=1049835109; duración objetivo=0 s; núcleos lógicos=8
+Ciclo=11; inicio_ms=141.0706; cierre_ms=28.2903; código=0; segundos=1.96E-05; CPU_equipo_pct=; contaminado=False; config_sha256=1F8EE55B389FA1F7067076AD30FB562B7D18499D0F19F4BB5C086E8324CE85DA; exe_sha256=5FF168036722AF63C18988F546727AA3987B9BEF85596757BCFB4D218256955B
+Eventos propios=0
+InputTick antes del arranque=1049835109; duración objetivo=0 s; núcleos lógicos=8
+Ciclo=12; inicio_ms=147.2185; cierre_ms=28.6545; código=0; segundos=2.41E-05; CPU_equipo_pct=; contaminado=False; config_sha256=1F8EE55B389FA1F7067076AD30FB562B7D18499D0F19F4BB5C086E8324CE85DA; exe_sha256=5FF168036722AF63C18988F546727AA3987B9BEF85596757BCFB4D218256955B
+Eventos propios=0
+InputTick antes del arranque=1049835109; duración objetivo=0 s; núcleos lógicos=8
+Ciclo=13; inicio_ms=162.7252; cierre_ms=46.8957; código=0; segundos=4.13E-05; CPU_equipo_pct=; contaminado=False; config_sha256=1F8EE55B389FA1F7067076AD30FB562B7D18499D0F19F4BB5C086E8324CE85DA; exe_sha256=5FF168036722AF63C18988F546727AA3987B9BEF85596757BCFB4D218256955B
+Eventos propios=0
+InputTick antes del arranque=1049835109; duración objetivo=0 s; núcleos lógicos=8
+Ciclo=14; inicio_ms=151.3743; cierre_ms=28.8766; código=0; segundos=2.29E-05; CPU_equipo_pct=; contaminado=False; config_sha256=1F8EE55B389FA1F7067076AD30FB562B7D18499D0F19F4BB5C086E8324CE85DA; exe_sha256=5FF168036722AF63C18988F546727AA3987B9BEF85596757BCFB4D218256955B
+Eventos propios=0
+InputTick antes del arranque=1049835109; duración objetivo=0 s; núcleos lógicos=8
+Ciclo=15; inicio_ms=145.7745; cierre_ms=29.8672; código=0; segundos=2.93E-05; CPU_equipo_pct=; contaminado=False; config_sha256=1F8EE55B389FA1F7067076AD30FB562B7D18499D0F19F4BB5C086E8324CE85DA; exe_sha256=5FF168036722AF63C18988F546727AA3987B9BEF85596757BCFB4D218256955B
+Eventos propios=0
+InputTick antes del arranque=1049835109; duración objetivo=0 s; núcleos lógicos=8
+Ciclo=16; inicio_ms=172.5525; cierre_ms=40.46; código=0; segundos=3.55E-05; CPU_equipo_pct=; contaminado=False; config_sha256=1F8EE55B389FA1F7067076AD30FB562B7D18499D0F19F4BB5C086E8324CE85DA; exe_sha256=5FF168036722AF63C18988F546727AA3987B9BEF85596757BCFB4D218256955B
+Eventos propios=0
+InputTick antes del arranque=1049835109; duración objetivo=0 s; núcleos lógicos=8
+Ciclo=17; inicio_ms=167.6189; cierre_ms=34.2353; código=0; segundos=5.3E-05; CPU_equipo_pct=; contaminado=False; config_sha256=1F8EE55B389FA1F7067076AD30FB562B7D18499D0F19F4BB5C086E8324CE85DA; exe_sha256=5FF168036722AF63C18988F546727AA3987B9BEF85596757BCFB4D218256955B
+Eventos propios=0
+InputTick antes del arranque=1049835109; duración objetivo=0 s; núcleos lógicos=8
+Ciclo=18; inicio_ms=159.7649; cierre_ms=28.5724; código=0; segundos=1.05E-05; CPU_equipo_pct=; contaminado=False; config_sha256=1F8EE55B389FA1F7067076AD30FB562B7D18499D0F19F4BB5C086E8324CE85DA; exe_sha256=5FF168036722AF63C18988F546727AA3987B9BEF85596757BCFB4D218256955B
+Eventos propios=0
+InputTick antes del arranque=1049835109; duración objetivo=0 s; núcleos lógicos=8
+Ciclo=19; inicio_ms=168.3678; cierre_ms=39.1738; código=0; segundos=9.2E-06; CPU_equipo_pct=; contaminado=False; config_sha256=1F8EE55B389FA1F7067076AD30FB562B7D18499D0F19F4BB5C086E8324CE85DA; exe_sha256=5FF168036722AF63C18988F546727AA3987B9BEF85596757BCFB4D218256955B
+Eventos propios=0
+InputTick antes del arranque=1049835109; duración objetivo=0 s; núcleos lógicos=8
+Ciclo=20; inicio_ms=145.9569; cierre_ms=27.1875; código=0; segundos=7.2E-06; CPU_equipo_pct=; contaminado=False; config_sha256=1F8EE55B389FA1F7067076AD30FB562B7D18499D0F19F4BB5C086E8324CE85DA; exe_sha256=5FF168036722AF63C18988F546727AA3987B9BEF85596757BCFB4D218256955B
+Eventos propios=0
+InputTick antes del arranque=1049835109; duración objetivo=0 s; núcleos lógicos=8
+Ciclo=21; inicio_ms=157.1908; cierre_ms=41.762; código=0; segundos=6.6E-06; CPU_equipo_pct=; contaminado=False; config_sha256=1F8EE55B389FA1F7067076AD30FB562B7D18499D0F19F4BB5C086E8324CE85DA; exe_sha256=5FF168036722AF63C18988F546727AA3987B9BEF85596757BCFB4D218256955B
+Eventos propios=0
+InputTick antes del arranque=1049835109; duración objetivo=0 s; núcleos lógicos=8
+Ciclo=22; inicio_ms=151.6377; cierre_ms=31.8402; código=0; segundos=6.4E-06; CPU_equipo_pct=; contaminado=False; config_sha256=1F8EE55B389FA1F7067076AD30FB562B7D18499D0F19F4BB5C086E8324CE85DA; exe_sha256=5FF168036722AF63C18988F546727AA3987B9BEF85596757BCFB4D218256955B
+Eventos propios=0
+InputTick antes del arranque=1049835109; duración objetivo=0 s; núcleos lógicos=8
+Ciclo=23; inicio_ms=156.663; cierre_ms=30.0825; código=0; segundos=7.4E-06; CPU_equipo_pct=; contaminado=False; config_sha256=1F8EE55B389FA1F7067076AD30FB562B7D18499D0F19F4BB5C086E8324CE85DA; exe_sha256=5FF168036722AF63C18988F546727AA3987B9BEF85596757BCFB4D218256955B
+Eventos propios=0
+InputTick antes del arranque=1049835109; duración objetivo=0 s; núcleos lógicos=8
+Ciclo=24; inicio_ms=146.8281; cierre_ms=30.9051; código=0; segundos=7.2E-06; CPU_equipo_pct=; contaminado=False; config_sha256=1F8EE55B389FA1F7067076AD30FB562B7D18499D0F19F4BB5C086E8324CE85DA; exe_sha256=5FF168036722AF63C18988F546727AA3987B9BEF85596757BCFB4D218256955B
+Eventos propios=0
+InputTick antes del arranque=1049835109; duración objetivo=0 s; núcleos lógicos=8
+Ciclo=25; inicio_ms=165.2794; cierre_ms=40.4962; código=0; segundos=6.4E-06; CPU_equipo_pct=; contaminado=False; config_sha256=1F8EE55B389FA1F7067076AD30FB562B7D18499D0F19F4BB5C086E8324CE85DA; exe_sha256=5FF168036722AF63C18988F546727AA3987B9BEF85596757BCFB4D218256955B
+Eventos propios=0
+InputTick antes del arranque=1049835109; duración objetivo=0 s; núcleos lógicos=8
+Ciclo=26; inicio_ms=161.5604; cierre_ms=40.4216; código=0; segundos=6.3E-06; CPU_equipo_pct=; contaminado=False; config_sha256=1F8EE55B389FA1F7067076AD30FB562B7D18499D0F19F4BB5C086E8324CE85DA; exe_sha256=5FF168036722AF63C18988F546727AA3987B9BEF85596757BCFB4D218256955B
+Eventos propios=0
+InputTick antes del arranque=1049835109; duración objetivo=0 s; núcleos lógicos=8
+Ciclo=27; inicio_ms=176.4866; cierre_ms=32.4023; código=0; segundos=1.01E-05; CPU_equipo_pct=; contaminado=False; config_sha256=1F8EE55B389FA1F7067076AD30FB562B7D18499D0F19F4BB5C086E8324CE85DA; exe_sha256=5FF168036722AF63C18988F546727AA3987B9BEF85596757BCFB4D218256955B
+Eventos propios=0
+InputTick antes del arranque=1049835109; duración objetivo=0 s; núcleos lógicos=8
+Ciclo=28; inicio_ms=160.3791; cierre_ms=41.5381; código=0; segundos=9E-06; CPU_equipo_pct=; contaminado=False; config_sha256=1F8EE55B389FA1F7067076AD30FB562B7D18499D0F19F4BB5C086E8324CE85DA; exe_sha256=5FF168036722AF63C18988F546727AA3987B9BEF85596757BCFB4D218256955B
+Eventos propios=0
+InputTick antes del arranque=1049835109; duración objetivo=0 s; núcleos lógicos=8
+Ciclo=29; inicio_ms=159.1708; cierre_ms=43.9238; código=0; segundos=6.5E-06; CPU_equipo_pct=; contaminado=False; config_sha256=1F8EE55B389FA1F7067076AD30FB562B7D18499D0F19F4BB5C086E8324CE85DA; exe_sha256=5FF168036722AF63C18988F546727AA3987B9BEF85596757BCFB4D218256955B
+Eventos propios=0
+InputTick antes del arranque=1049835109; duración objetivo=0 s; núcleos lógicos=8
+Ciclo=30; inicio_ms=148.9138; cierre_ms=34.5026; código=0; segundos=1.02E-05; CPU_equipo_pct=; contaminado=False; config_sha256=1F8EE55B389FA1F7067076AD30FB562B7D18499D0F19F4BB5C086E8324CE85DA; exe_sha256=5FF168036722AF63C18988F546727AA3987B9BEF85596757BCFB4D218256955B
+Eventos propios=0
+InputTick antes del arranque=1049835109; duración objetivo=0 s; núcleos lógicos=8
+Ciclo=31; inicio_ms=156.59; cierre_ms=28.022; código=0; segundos=7.3E-06; CPU_equipo_pct=; contaminado=False; config_sha256=1F8EE55B389FA1F7067076AD30FB562B7D18499D0F19F4BB5C086E8324CE85DA; exe_sha256=5FF168036722AF63C18988F546727AA3987B9BEF85596757BCFB4D218256955B
+Eventos propios=0
+InputTick antes del arranque=1049835109; duración objetivo=0 s; núcleos lógicos=8
+Ciclo=32; inicio_ms=155.46; cierre_ms=33.267; código=0; segundos=6.9E-06; CPU_equipo_pct=; contaminado=False; config_sha256=1F8EE55B389FA1F7067076AD30FB562B7D18499D0F19F4BB5C086E8324CE85DA; exe_sha256=5FF168036722AF63C18988F546727AA3987B9BEF85596757BCFB4D218256955B
+Eventos propios=0
+InputTick antes del arranque=1049835109; duración objetivo=0 s; núcleos lógicos=8
+Ciclo=33; inicio_ms=152.4567; cierre_ms=42.0141; código=0; segundos=6.1E-06; CPU_equipo_pct=; contaminado=False; config_sha256=1F8EE55B389FA1F7067076AD30FB562B7D18499D0F19F4BB5C086E8324CE85DA; exe_sha256=5FF168036722AF63C18988F546727AA3987B9BEF85596757BCFB4D218256955B
+Eventos propios=0
+InputTick antes del arranque=1049835109; duración objetivo=0 s; núcleos lógicos=8
+Ciclo=34; inicio_ms=153.3177; cierre_ms=43.0503; código=0; segundos=5.7E-06; CPU_equipo_pct=; contaminado=False; config_sha256=1F8EE55B389FA1F7067076AD30FB562B7D18499D0F19F4BB5C086E8324CE85DA; exe_sha256=5FF168036722AF63C18988F546727AA3987B9BEF85596757BCFB4D218256955B
+Eventos propios=0
+InputTick antes del arranque=1049835109; duración objetivo=0 s; núcleos lógicos=8
+Ciclo=35; inicio_ms=133.9512; cierre_ms=29.9716; código=0; segundos=1.07E-05; CPU_equipo_pct=; contaminado=False; config_sha256=1F8EE55B389FA1F7067076AD30FB562B7D18499D0F19F4BB5C086E8324CE85DA; exe_sha256=5FF168036722AF63C18988F546727AA3987B9BEF85596757BCFB4D218256955B
+Eventos propios=0
+InputTick antes del arranque=1049835109; duración objetivo=0 s; núcleos lógicos=8
+Ciclo=36; inicio_ms=162.3538; cierre_ms=41.3196; código=0; segundos=1E-05; CPU_equipo_pct=; contaminado=False; config_sha256=1F8EE55B389FA1F7067076AD30FB562B7D18499D0F19F4BB5C086E8324CE85DA; exe_sha256=5FF168036722AF63C18988F546727AA3987B9BEF85596757BCFB4D218256955B
+Eventos propios=0
+InputTick antes del arranque=1049835109; duración objetivo=0 s; núcleos lógicos=8
+Ciclo=37; inicio_ms=144.8482; cierre_ms=28.4062; código=0; segundos=8.5E-06; CPU_equipo_pct=; contaminado=False; config_sha256=1F8EE55B389FA1F7067076AD30FB562B7D18499D0F19F4BB5C086E8324CE85DA; exe_sha256=5FF168036722AF63C18988F546727AA3987B9BEF85596757BCFB4D218256955B
+Eventos propios=0
+InputTick antes del arranque=1049835109; duración objetivo=0 s; núcleos lógicos=8
+Ciclo=38; inicio_ms=162.7682; cierre_ms=43.2162; código=0; segundos=1.06E-05; CPU_equipo_pct=; contaminado=False; config_sha256=1F8EE55B389FA1F7067076AD30FB562B7D18499D0F19F4BB5C086E8324CE85DA; exe_sha256=5FF168036722AF63C18988F546727AA3987B9BEF85596757BCFB4D218256955B
+Eventos propios=0
+InputTick antes del arranque=1049835109; duración objetivo=0 s; núcleos lógicos=8
+Ciclo=39; inicio_ms=154.0093; cierre_ms=30.054; código=0; segundos=1.88E-05; CPU_equipo_pct=; contaminado=False; config_sha256=1F8EE55B389FA1F7067076AD30FB562B7D18499D0F19F4BB5C086E8324CE85DA; exe_sha256=5FF168036722AF63C18988F546727AA3987B9BEF85596757BCFB4D218256955B
+Eventos propios=0
+InputTick antes del arranque=1049835109; duración objetivo=0 s; núcleos lógicos=8
+Ciclo=40; inicio_ms=154.1966; cierre_ms=44.3951; código=0; segundos=8.5E-06; CPU_equipo_pct=; contaminado=False; config_sha256=1F8EE55B389FA1F7067076AD30FB562B7D18499D0F19F4BB5C086E8324CE85DA; exe_sha256=5FF168036722AF63C18988F546727AA3987B9BEF85596757BCFB4D218256955B
+Eventos propios=0
+InputTick antes del arranque=1049835109; duración objetivo=0 s; núcleos lógicos=8
+Ciclo=41; inicio_ms=157.241; cierre_ms=42.0455; código=0; segundos=9.9E-06; CPU_equipo_pct=; contaminado=False; config_sha256=1F8EE55B389FA1F7067076AD30FB562B7D18499D0F19F4BB5C086E8324CE85DA; exe_sha256=5FF168036722AF63C18988F546727AA3987B9BEF85596757BCFB4D218256955B
+Eventos propios=0
+InputTick antes del arranque=1049835109; duración objetivo=0 s; núcleos lógicos=8
+Ciclo=42; inicio_ms=160.8472; cierre_ms=34.1581; código=0; segundos=7.8E-06; CPU_equipo_pct=; contaminado=False; config_sha256=1F8EE55B389FA1F7067076AD30FB562B7D18499D0F19F4BB5C086E8324CE85DA; exe_sha256=5FF168036722AF63C18988F546727AA3987B9BEF85596757BCFB4D218256955B
+Eventos propios=0
+InputTick antes del arranque=1049835109; duración objetivo=0 s; núcleos lógicos=8
+Ciclo=43; inicio_ms=149.0525; cierre_ms=29.9544; código=0; segundos=7E-06; CPU_equipo_pct=; contaminado=False; config_sha256=1F8EE55B389FA1F7067076AD30FB562B7D18499D0F19F4BB5C086E8324CE85DA; exe_sha256=5FF168036722AF63C18988F546727AA3987B9BEF85596757BCFB4D218256955B
+Eventos propios=0
+InputTick antes del arranque=1049835109; duración objetivo=0 s; núcleos lógicos=8
+Ciclo=44; inicio_ms=156.2196; cierre_ms=40.0106; código=0; segundos=7E-06; CPU_equipo_pct=; contaminado=False; config_sha256=1F8EE55B389FA1F7067076AD30FB562B7D18499D0F19F4BB5C086E8324CE85DA; exe_sha256=5FF168036722AF63C18988F546727AA3987B9BEF85596757BCFB4D218256955B
+Eventos propios=0
+InputTick antes del arranque=1049835109; duración objetivo=0 s; núcleos lógicos=8
+Ciclo=45; inicio_ms=158.8064; cierre_ms=40.1555; código=0; segundos=6.3E-06; CPU_equipo_pct=; contaminado=False; config_sha256=1F8EE55B389FA1F7067076AD30FB562B7D18499D0F19F4BB5C086E8324CE85DA; exe_sha256=5FF168036722AF63C18988F546727AA3987B9BEF85596757BCFB4D218256955B
+Eventos propios=0
+InputTick antes del arranque=1049835109; duración objetivo=0 s; núcleos lógicos=8
+Ciclo=46; inicio_ms=148.4903; cierre_ms=30.6289; código=0; segundos=6.8E-06; CPU_equipo_pct=; contaminado=False; config_sha256=1F8EE55B389FA1F7067076AD30FB562B7D18499D0F19F4BB5C086E8324CE85DA; exe_sha256=5FF168036722AF63C18988F546727AA3987B9BEF85596757BCFB4D218256955B
+Eventos propios=0
+InputTick antes del arranque=1049835109; duración objetivo=0 s; núcleos lógicos=8
+Ciclo=47; inicio_ms=157.6886; cierre_ms=44.1461; código=0; segundos=7.8E-06; CPU_equipo_pct=; contaminado=False; config_sha256=1F8EE55B389FA1F7067076AD30FB562B7D18499D0F19F4BB5C086E8324CE85DA; exe_sha256=5FF168036722AF63C18988F546727AA3987B9BEF85596757BCFB4D218256955B
+Eventos propios=0
+InputTick antes del arranque=1049835109; duración objetivo=0 s; núcleos lógicos=8
+Ciclo=48; inicio_ms=181.0943; cierre_ms=30.7322; código=0; segundos=7.7E-06; CPU_equipo_pct=; contaminado=False; config_sha256=1F8EE55B389FA1F7067076AD30FB562B7D18499D0F19F4BB5C086E8324CE85DA; exe_sha256=5FF168036722AF63C18988F546727AA3987B9BEF85596757BCFB4D218256955B
+Eventos propios=0
+InputTick antes del arranque=1049835109; duración objetivo=0 s; núcleos lógicos=8
+Ciclo=49; inicio_ms=151.0748; cierre_ms=29.647; código=0; segundos=6.2E-06; CPU_equipo_pct=; contaminado=False; config_sha256=1F8EE55B389FA1F7067076AD30FB562B7D18499D0F19F4BB5C086E8324CE85DA; exe_sha256=5FF168036722AF63C18988F546727AA3987B9BEF85596757BCFB4D218256955B
+Eventos propios=0
+InputTick antes del arranque=1049835109; duración objetivo=0 s; núcleos lógicos=8
+Ciclo=50; inicio_ms=154.5432; cierre_ms=41.8248; código=0; segundos=1.14E-05; CPU_equipo_pct=; contaminado=False; config_sha256=1F8EE55B389FA1F7067076AD30FB562B7D18499D0F19F4BB5C086E8324CE85DA; exe_sha256=5FF168036722AF63C18988F546727AA3987B9BEF85596757BCFB4D218256955B
+Eventos propios=0

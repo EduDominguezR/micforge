@@ -13,8 +13,44 @@ mod ui;
 
 slint::include_modules!();
 
+const ISOLATED_NOTICE: &str = "Modo aislado: instalación deshabilitada";
+static ISOLATED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
+#[cfg(test)]
+thread_local! {
+    static TEST_ISOLATED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn isolated() -> bool {
+    #[cfg(test)]
+    if TEST_ISOLATED.get() {
+        return true;
+    }
+    ISOLATED.get().copied().unwrap_or(false)
+}
+
+fn isolated_launch(args: &[std::ffi::OsString]) -> Result<bool, &'static str> {
+    let isolated = args.iter().any(|arg| arg == "--aislado");
+    if isolated
+        && args.iter().any(|arg| {
+            [
+                "--cable-helper",
+                "--elevated-step",
+                "--post-reboot",
+                "--music-check",
+            ]
+            .iter()
+            .any(|flag| arg == *flag)
+        })
+    {
+        return Err(ISOLATED_NOTICE);
+    }
+    Ok(isolated)
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    let _ = ISOLATED.set(isolated_launch(&args)?);
     #[cfg(windows)]
     if matches!(args.as_slice(), [flag] if flag == "--cable-probe") {
         cable::write_probe()?;
@@ -81,11 +117,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(windows)]
     if args.first().is_some_and(|arg| arg == "--cable-helper") {
         let result = match args.as_slice() {
-            [_, action] => action
+            [_, action, id] => action
                 .to_str()
-                .ok_or_else(|| "Acción no válida.".to_string())
-                .and_then(cable::cable_helper),
-            _ => Err("El auxiliar solo acepta install o uninstall.".into()),
+                .zip(id.to_str())
+                .ok_or_else(|| "Acción o identificador no válidos.".to_string())
+                .and_then(|(action, id)| cable::cable_helper(action, id)),
+            _ => Err("El auxiliar requiere una acción y un identificador de preparación.".into()),
         };
         match result {
             Ok(code) => std::process::exit(code as i32),
@@ -104,6 +141,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         #[cfg(windows)]
         let _instance = {
             let mut acquired = diagnostics::Instance::acquire()?;
+            if acquired.is_none() && isolated() {
+                return Ok(());
+            }
             if acquired.is_none() {
                 match ui::native::notify_first_instance() {
                     ui::native::FirstInstance::Restored => return Ok(()),
@@ -181,6 +221,58 @@ fn launch_autostart(args: impl IntoIterator<Item = std::ffi::OsString>) -> bool 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_isolated_mode_and_rejects_combined_privileged_commands() {
+        use std::ffi::OsString;
+        let args = |values: &[&str]| values.iter().map(OsString::from).collect::<Vec<_>>();
+        assert_eq!(isolated_launch(&args(&[])), Ok(false));
+        assert_eq!(isolated_launch(&args(&["--aislado=no"])), Ok(false));
+        assert_eq!(
+            isolated_launch(&args(&["--minimized", "--aislado"])),
+            Ok(true)
+        );
+        for flag in [
+            "--cable-helper",
+            "--elevated-step",
+            "--post-reboot",
+            "--music-check",
+        ] {
+            assert_eq!(
+                isolated_launch(&args(&[flag, "--aislado"])),
+                Err(ISOLATED_NOTICE)
+            );
+            assert_eq!(isolated_launch(&args(&[flag])), Ok(false));
+        }
+    }
+
+    #[test]
+    fn isolated_mode_blocks_apo_changes_but_normal_mode_adds_the_include() {
+        let path =
+            std::env::temp_dir().join(format!("micforge-apo-isolated-{}", std::process::id()));
+        std::fs::create_dir(&path).unwrap();
+        let config = path.join("config.txt");
+        std::fs::write(&config, "Preamp: -2 dB\n").unwrap();
+        std::thread::scope(|scope| {
+            scope
+                .spawn(|| {
+                    TEST_ISOLATED.set(true);
+                    assert!(!music::writable(&path));
+                    assert!(music::prepare_include(&path).is_err());
+                    assert!(music::write_managed(&path, &music::Music::default(), false).is_err());
+                    assert!(music::remove_managed(&path).is_err());
+                    assert!(!music::recover(&path.join("absent.toml")).unwrap());
+                })
+                .join()
+                .unwrap();
+        });
+        assert_eq!(std::fs::read_to_string(&config).unwrap(), "Preamp: -2 dB\n");
+        assert_eq!(std::fs::read_dir(&path).unwrap().count(), 1);
+        assert!(!isolated());
+        music::prepare_include(&path).unwrap();
+        assert!(music::has_include(&path).unwrap());
+        std::fs::remove_dir_all(path).unwrap();
+    }
 
     #[test]
     fn parses_minimized_as_an_exact_flag() {

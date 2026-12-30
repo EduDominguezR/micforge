@@ -2,6 +2,9 @@
 #ifndef AppVersion
 #define AppVersion "0.1.0"
 #endif
+#ifndef MicForgeExe
+#define MicForgeExe "..\dist\MicForge.exe"
+#endif
 
 [Setup]
 AppId={{9C3E2A71-6B4A-4D7E-9E31-1C0A5B7D2F44}
@@ -30,9 +33,12 @@ Name: "desktopicon"; Description: "Crear un acceso directo en el escritorio"; Fl
 Name: "autostart"; Description: "Iniciar MicForge con Windows, minimizado en la bandeja"; Flags: unchecked
 
 [Files]
-Source: "..\dist\MicForge.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#MicForgeExe}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\assets\*"; DestDir: "{app}\assets"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\tools\quitar-eq-musica.ps1"; DestDir: "{app}\tools"; Flags: ignoreversion
+; LEEME bilingüe: se entrega también como documentación instalada.
+Source: "..\LEEME.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\config.example.toml"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\MicForge"; Filename: "{app}\MicForge.exe"

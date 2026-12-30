@@ -25,5 +25,9 @@ fn main() {
             // El archivo estático de winres no extrae por sí solo el objeto de recursos.
             println!("cargo:rustc-link-arg-bins={}", object.display());
         }
+        if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+            println!("cargo:rustc-link-arg-bins=/MANIFEST:EMBED");
+            println!("cargo:rustc-link-arg-bins=/MANIFESTUAC:level='asInvoker' uiAccess='false'");
+        }
     }
 }

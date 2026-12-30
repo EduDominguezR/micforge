@@ -95,7 +95,6 @@ enum After {
     Show,
     TailSave,
     ApplyDeferred,
-    ConfirmThenCheck,
     BeginCheck,
     Handoff(PathBuf),
     External(ExternalKind),
@@ -213,7 +212,7 @@ fn detail(state: &State, session: &Session) -> String {
         Need::Device => "Ejecuta «Configurar» o elige el dispositivo predeterminado.",
         Need::Hooked => "Abre Device Selector y registra esta salida en Equalizer APO.",
         Need::Apply => "Pulsa «Aplicar» para escribir micforge_music.txt.",
-        Need::Ready => "Pulsa «Comprobar» para medir si Equalizer APO procesa la salida.",
+        Need::Ready => "La configuración se comprueba al abrir el panel o cambiar de salida. No se mide el efecto acústico.",
     };
     format!(
         "Carpeta: {path}. Escritura: {}. {include}. {device}. {managed}. Salida: {}. {hooked}{}. Acción recomendada: {accion}",
@@ -291,15 +290,16 @@ fn situation(state: &State, session: &Session) -> (String, &'static str, i32) {
                 .unwrap_or_default();
             (
                 format!("Comprobado: Equalizer APO procesa esta salida.{delta}"),
-                "Comprobar",
-                10,
+                "",
+                0,
             )
         }
-        Need::Ready => (
-            "Aplicado; falta comprobar el efecto.".to_owned(),
-            "Comprobar",
-            10,
+        Need::Ready if state.config.music.active => (
+            "Perfil aplicado y salida registrada. Procesamiento de audio sin medir.".into(),
+            "",
+            0,
         ),
+        Need::Ready => ("Salida registrada. EQ de música apagado.".into(), "", 0),
     };
     if session.message.is_empty() {
         (status, action, kind)
@@ -488,7 +488,7 @@ pub(super) fn flush_on_close(state: &mut State) {
 }
 
 #[cfg(windows)]
-fn open(target: &Path) -> bool {
+pub(super) fn open(target: &Path) -> bool {
     use std::os::windows::ffi::OsStrExt;
     use windows::{
         core::{w, PCWSTR},
@@ -550,6 +550,9 @@ fn handoff_after(ui: &Studio, ctx: &MusicCtx, dir: &Path) {
 /// Abre el selector de dispositivos de Equalizer APO (la 1.4.2 ya no trae
 /// Configurator.exe).
 fn open_selector(dir: &Path) -> bool {
+    if crate::isolated() {
+        return false;
+    }
     let Some(program) = dir.parent() else {
         return false;
     };
@@ -1054,7 +1057,7 @@ fn process(app: &mut State, view: &mut Session, msg: &Msg) -> After {
                     apply_write(app, view);
                     app.music_dirty = false;
                     app.touch();
-                    After::ConfirmThenCheck
+                    After::ApplyDeferred
                 }
                 Err(error) => {
                     set_error(view, &error);
@@ -1234,25 +1237,17 @@ fn apply_deferred(ui: &Studio, ctx: &MusicCtx, attempt: u32) {
         retry_zero(ui, ctx, attempt, apply_deferred);
         return;
     };
-    let _ = config::save(&app.path, &app.config);
     check_install(&mut view, &app.config.music);
+    if app.writable {
+        if let Err(error) = config::save(&app.path, &app.config) {
+            view.message = format!("No se guardó el EQ de música: {error}");
+            crate::diagnostics::log(&app.path, &view.message);
+        }
+    }
     let snap = snapshot(&app, &view);
     drop(view);
     drop(app);
     render(ui, snap);
-}
-
-/// Tras confirmar el Include: guarda y arranca la comprobación.
-fn confirm_then_check(ui: &Studio, ctx: &MusicCtx, attempt: u32) {
-    let saved = match ctx.state.try_borrow() {
-        Ok(app) => config::save(&app.path, &app.config).is_ok(),
-        Err(_) => {
-            retry_zero(ui, ctx, attempt, confirm_then_check);
-            return;
-        }
-    };
-    let _ = saved;
-    begin_check(ui, ctx, 0);
 }
 
 fn retry_zero(ui: &Studio, ctx: &MusicCtx, attempt: u32, job: fn(&Studio, &MusicCtx, u32)) {
@@ -1327,16 +1322,6 @@ fn drain(ui: &Studio, ctx: &MusicCtx) {
                 Timer::single_shot(Duration::from_millis(150), move || {
                     if let Some(ui) = weak.upgrade() {
                         apply_deferred(&ui, &ctx2, 0);
-                    }
-                });
-            }
-            After::ConfirmThenCheck => {
-                render(ui, snap);
-                let weak = ui.as_weak();
-                let ctx2 = ctx.clone();
-                Timer::single_shot(Duration::from_millis(150), move || {
-                    if let Some(ui) = weak.upgrade() {
-                        confirm_then_check(&ui, &ctx2, 0);
                     }
                 });
             }

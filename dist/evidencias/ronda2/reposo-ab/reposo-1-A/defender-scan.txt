@@ -1,0 +1,3 @@
+Scan starting...
+Scan finished.
+Scanning C:\Users\reyes\AppData\Local\Temp\opencode\micforge\ronda2-20261229-193120\base-msvc-release\MicForge.exe found no threats.

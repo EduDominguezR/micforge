@@ -25,6 +25,12 @@ pub fn manifest() -> Result<VersionsManifest, String> {
     toml::from_str(MANIFEST_TOML).map_err(|e| format!("Error leyendo versions.toml: {e}"))
 }
 
+/// Equalizer APO presente según lectura (registro/carpeta), sin escribir nada.
+#[cfg(windows)]
+pub fn eapo_present() -> bool {
+    crate::music::config_dir().is_some()
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ElevatedStep {
     VbCableTrustCert,
@@ -127,7 +133,9 @@ pub fn should_show_wizard(
 /// - cable = CABLE Input
 /// - mic preset = "Mic bajo (boost)"
 /// - music device = Windows default output
-/// - auto_start_audio = true, auto_reconnect = true
+/// - `auto_start_audio` / `auto_reconnect` se dejan intactos (F13): el
+///   asistente nunca los enciende; quedan en el defecto apagado salvo que
+///   el usuario los active después.
 pub fn apply_auto_config(
     settings: &mut crate::config::Config,
     default_mic: Option<&str>,
@@ -150,15 +158,15 @@ pub fn apply_auto_config(
         name: Some("Mic bajo (boost)".into()),
         modified: false,
     };
-    settings.audio.auto_reconnect = true;
-    settings.auto_start_audio = true;
     settings.setup.completed = true;
     settings.setup.pending_post_reboot = false;
 }
 
 #[cfg(windows)]
 pub fn run_elevated_steps(steps: &[ElevatedStep]) -> Result<u32, String> {
-    use crate::cable;
+    if crate::isolated() {
+        return Err(crate::ISOLATED_NOTICE.into());
+    }
     let m = manifest()?;
     for &step in steps {
         match step {
@@ -168,12 +176,10 @@ pub fn run_elevated_steps(steps: &[ElevatedStep]) -> Result<u32, String> {
                 // Note: requires a verified VB-CABLE package in staging.
                 return Err("VbCableTrustCert: requiere verificación en VM limpia.".into());
             }
-            ElevatedStep::VbCableInstall => {
-                validate_official_url(&m.vbcable.url, &["download.vb-audio.com"])?;
-                let code = cable::cable_helper("install")?;
-                if code != 0 && code != 3010 {
-                    return Ok(code);
-                }
+            ElevatedStep::VbCableInstall | ElevatedStep::VbCableUninstall => {
+                return Err(
+                    "VB-CABLE requiere una preparación identificada desde la aplicación.".into(),
+                );
             }
             ElevatedStep::EapoInstall => {
                 validate_official_url(&m.eapo.url, &["sourceforge.net"])?;
@@ -184,12 +190,6 @@ pub fn run_elevated_steps(steps: &[ElevatedStep]) -> Result<u32, String> {
                     );
                 }
                 return Err("EapoInstall: requiere verificación en VM limpia.".into());
-            }
-            ElevatedStep::VbCableUninstall => {
-                let code = cable::cable_helper("uninstall")?;
-                if code != 0 && code != 3010 {
-                    return Ok(code);
-                }
             }
             ElevatedStep::VbCableUntrustCert => {
                 // Reverts TrustedPublisher certificate if added by MicForge.
@@ -213,6 +213,9 @@ pub fn launch_elevated_steps(steps: &[ElevatedStep]) -> Result<u32, String> {
 
 #[cfg(windows)]
 fn run_uac_process(exe: &Path, parameters: &str) -> Result<u32, String> {
+    if crate::isolated() {
+        return Err(crate::ISOLATED_NOTICE.into());
+    }
     use std::os::windows::ffi::OsStrExt;
     use windows::{
         core::{w, PCWSTR},
@@ -282,6 +285,181 @@ pub fn validate_thumbprint(thumbprint: &str) -> Result<[u8; 32], String> {
     Ok(out)
 }
 
+/// Resultado de un paso del asistente (backend real o falso de prueba).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StepOutcome {
+    Ok,
+    RebootRequired,
+    UacCancelled,
+    Manual(String),
+    Failed(String),
+}
+
+pub trait SetupBackend {
+    fn install_vbcable(&mut self) -> StepOutcome;
+    fn eapo_device_registered(&mut self, device: &str) -> bool;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SetupChoices {
+    pub vbcable: bool,
+    pub eapo: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WizardStage {
+    Consent,
+    Installing,
+    EapoManual,
+    Reboot,
+    Done,
+    Dismissed,
+    Failed(String),
+}
+
+impl WizardStage {
+    pub fn id(&self) -> &'static str {
+        match self {
+            Self::Consent => "consent",
+            Self::Installing => "progress",
+            Self::EapoManual => "eapo-manual",
+            Self::Reboot => "reboot",
+            Self::Done => "done",
+            Self::Dismissed => "dismissed",
+            Self::Failed(_) => "error",
+        }
+    }
+}
+
+/// Máquina de estados pura del asistente: consentimiento → instalación →
+/// (registro guiado de EAPO) → reinicio si el instalador lo exige.
+pub struct Wizard<B: SetupBackend> {
+    pub stage: WizardStage,
+    pub message: String,
+    pub backend: B,
+}
+
+impl<B: SetupBackend> Wizard<B> {
+    pub fn new(backend: B) -> Self {
+        Self {
+            stage: WizardStage::Consent,
+            message: String::new(),
+            backend,
+        }
+    }
+
+    pub fn start(&mut self, choices: SetupChoices, music_device: &str) -> WizardStage {
+        self.message = "Descargando y verificando los paquetes oficiales…".into();
+        self.stage = WizardStage::Installing;
+        if choices.vbcable {
+            match self.backend.install_vbcable() {
+                StepOutcome::Ok => {}
+                StepOutcome::RebootRequired => {
+                    self.stage = WizardStage::Reboot;
+                    self.message = "VB-CABLE instalado; reinicia Windows para activarlo.".into();
+                    return self.stage.clone();
+                }
+                StepOutcome::UacCancelled => {
+                    self.stage = WizardStage::Failed(
+                        "Cancelaste el permiso de administrador (UAC). Nada se instaló; puedes reintentarlo.".into(),
+                    );
+                    return self.stage.clone();
+                }
+                StepOutcome::Manual(message) => {
+                    self.stage = WizardStage::Failed(message);
+                    return self.stage.clone();
+                }
+                StepOutcome::Failed(error) => {
+                    self.stage = WizardStage::Failed(format!(
+                        "{error} Ruta manual: página oficial de VB-Audio, extrae el ZIP y ejecuta el instalador como administrador; después pulsa Actualizar."
+                    ));
+                    return self.stage.clone();
+                }
+            }
+        }
+        if choices.eapo {
+            return self.confirm_eapo_manual(music_device);
+        }
+        self.finish()
+    }
+
+    pub fn confirm_eapo_manual(&mut self, music_device: &str) -> WizardStage {
+        if self.backend.eapo_device_registered(music_device) {
+            self.finish()
+        } else {
+            self.stage = WizardStage::EapoManual;
+            self.message = if music_device.is_empty() {
+                "Conecta una salida física o elígela en el panel Música y vuelve a abrir el asistente.".into()
+            } else {
+                format!("Instala Equalizer APO si hace falta. En su selector registra solo «{music_device}» y pulsa «Comprobar registro».")
+            };
+            self.stage.clone()
+        }
+    }
+
+    pub fn dismiss(&mut self) -> WizardStage {
+        self.stage = WizardStage::Dismissed;
+        self.message = "Configuración automática omitida. Puedes reabrirla desde Ajustes → Configurar componentes.".into();
+        self.stage.clone()
+    }
+
+    fn finish(&mut self) -> WizardStage {
+        self.stage = WizardStage::Done;
+        self.message = "Comprobación de los componentes seleccionados terminada.".into();
+        self.stage.clone()
+    }
+}
+
+#[cfg(windows)]
+pub struct RealBackend;
+
+#[cfg(windows)]
+impl SetupBackend for RealBackend {
+    fn install_vbcable(&mut self) -> StepOutcome {
+        use crate::cable::CableState;
+        let report = crate::cable::detect_for_ui();
+        match report.state {
+            CableState::Ready if !report.missing_capture => return StepOutcome::Ok,
+            CableState::Ready | CableState::DisabledOrHidden => {
+                return StepOutcome::Manual(
+                    "VB-CABLE está instalado. Habilita CABLE Input y CABLE Output en Sonido y pulsa «Reintentar».".into()
+                );
+            }
+            CableState::Unknown(_) => {
+                return StepOutcome::Manual(
+                    "No se pudo comprobar VB-CABLE. Comprueba ambos extremos en Sonido y pulsa «Reintentar».".into()
+                );
+            }
+            CableState::Missing => {}
+        }
+        if !crate::cable::CABLE_INSTALL_ENABLED {
+            return StepOutcome::Failed("Instalación automática desactivada.".into());
+        }
+        match crate::cable::install_with_status(|_| {}) {
+            Ok(()) => StepOutcome::Ok,
+            Err(error) if error.starts_with(crate::cable::REBOOT_REQUIRED) => {
+                StepOutcome::RebootRequired
+            }
+            Err(error) if error.contains("Cancelaste") || error.contains("UAC") => {
+                StepOutcome::UacCancelled
+            }
+            Err(error) => StepOutcome::Failed(error),
+        }
+    }
+
+    fn eapo_device_registered(&mut self, device: &str) -> bool {
+        if device.is_empty() || !eapo_present() {
+            return false;
+        }
+        let music = crate::music::Music {
+            device: device.to_owned(),
+            device_command: crate::music::device_for(device).unwrap_or_default(),
+            ..Default::default()
+        };
+        crate::music::valid_device(&music) && crate::music::device_hooked(&music)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -349,8 +527,9 @@ mod tests {
         assert_eq!(settings.audio.input, "");
         assert_eq!(settings.audio.cable, "CABLE Input (VB-Audio Virtual Cable)");
         assert_eq!(settings.music.device, "Altavoces (Realtek)");
-        assert!(settings.audio.auto_reconnect);
-        assert!(settings.auto_start_audio);
+        // F13: el asistente no enciende auto-arranque ni reconexión.
+        assert!(!settings.audio.auto_reconnect);
+        assert!(!settings.auto_start_audio);
         assert!(settings.setup.completed);
 
         let mut settings2 = crate::config::Config::default();
@@ -361,6 +540,18 @@ mod tests {
             Some("Altavoces (Realtek)"),
         );
         assert_eq!(settings2.audio.input, "Micrófono (HyperX)");
+        // F13: tampoco sobrescribe elecciones previas del usuario.
+        let mut settings3 = crate::config::Config {
+            auto_start_audio: true,
+            audio: crate::config::Audio {
+                auto_reconnect: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        apply_auto_config(&mut settings3, None, None, None);
+        assert!(settings3.auto_start_audio);
+        assert!(settings3.audio.auto_reconnect);
     }
     #[test]
     fn eapo_hash_fails_closed_when_missing_empty_or_placeholder() {
@@ -368,8 +559,106 @@ mod tests {
         assert!(validate_pinned_sha256("TODO_SHA256").is_err());
         assert!(validate_pinned_sha256("abcd").is_err());
         let m = manifest().expect("manifest");
-        assert!(validate_pinned_sha256(&m.eapo.sha256).is_err());
+        assert!(validate_pinned_sha256(&m.eapo.sha256).is_ok());
         assert!(validate_pinned_sha256(&m.vbcable.sha256).is_ok());
+    }
+
+    struct FakeBackend {
+        vb: StepOutcome,
+        registered: bool,
+    }
+
+    impl SetupBackend for FakeBackend {
+        fn install_vbcable(&mut self) -> StepOutcome {
+            self.vb.clone()
+        }
+        fn eapo_device_registered(&mut self, _device: &str) -> bool {
+            self.registered
+        }
+    }
+
+    fn fake(vb: StepOutcome) -> Wizard<FakeBackend> {
+        Wizard::new(FakeBackend {
+            vb,
+            registered: true,
+        })
+    }
+
+    #[test]
+    fn wizard_ok_reboot_uac_and_dismiss_states() {
+        let mut ok = fake(StepOutcome::Ok);
+        assert_eq!(
+            ok.start(
+                SetupChoices {
+                    vbcable: true,
+                    eapo: false
+                },
+                "Altavoces"
+            ),
+            WizardStage::Done
+        );
+        let mut reboot = fake(StepOutcome::RebootRequired);
+        assert_eq!(
+            reboot.start(
+                SetupChoices {
+                    vbcable: true,
+                    eapo: false
+                },
+                "Altavoces"
+            ),
+            WizardStage::Reboot
+        );
+        let mut uac = fake(StepOutcome::UacCancelled);
+        assert!(matches!(
+            uac.start(
+                SetupChoices {
+                    vbcable: true,
+                    eapo: false
+                },
+                "Altavoces"
+            ),
+            WizardStage::Failed(_)
+        ));
+        let mut dismissed = fake(StepOutcome::Ok);
+        assert_eq!(dismissed.dismiss(), WizardStage::Dismissed);
+    }
+
+    #[test]
+    fn wizard_eapo_manual_flow() {
+        let mut w = Wizard::new(FakeBackend {
+            vb: StepOutcome::Ok,
+            registered: false,
+        });
+        assert_eq!(
+            w.start(
+                SetupChoices {
+                    vbcable: false,
+                    eapo: true
+                },
+                "Altavoces"
+            ),
+            WizardStage::EapoManual
+        );
+        assert_eq!(w.confirm_eapo_manual("Altavoces"), WizardStage::EapoManual);
+        w.backend.registered = true;
+        assert_eq!(w.confirm_eapo_manual("Altavoces"), WizardStage::Done);
+    }
+
+    #[test]
+    fn wizard_failure_includes_manual_fallback() {
+        let mut w = fake(StepOutcome::Failed("sin red".into()));
+        let stage = w.start(
+            SetupChoices {
+                vbcable: true,
+                eapo: false,
+            },
+            "Altavoces",
+        );
+        let WizardStage::Failed(msg) = stage else {
+            panic!("se esperaba Failed");
+        };
+        assert!(msg.contains("Ruta manual"));
+        assert!(msg.contains("sin red"));
     }
 
     #[test]

@@ -1,5 +1,7 @@
 # Línea base de la auditoría
 
+La línea base que sigue se conserva como historial. La revisión FFI de ronda 2 figura al final.
+
 Rama: `correcciones-auditoria`. Estado recibido: `4598b88`. Los números de línea remiten a ese commit; la tabla describe lectura estática salvo cuando se indica otra prueba.
 
 | ID | Estado inicial | Evidencia |
@@ -98,3 +100,69 @@ Peor resultado por variante entre sus acentos disponibles, calculado sobre los c
 | RGB | 18,636:1 | 18,636:1 |
 | Matrix | 16,268:1 | 16,268:1 |
 | Sangre | 5,941:1 | 5,941:1 |
+
+## Ronda 2: revisión estática de FFI
+
+La tabla identifica los bloques por función y llamada para que se puedan localizar tras cambios de línea. «Prestado» significa que el valor vive hasta que vuelve la llamada y que Win32 no recibe su propiedad, salvo indicación expresa. Los recursos Win32 entregados al proceso se listan con su cierre. Esta lectura no sustituye a la ejecución nativa de todas las ramas de error.
+
+| Bloque | Motivo, propiedad, hilo y cierre | Riesgo o límite |
+|---|---|---|
+| `music::hooked`: `RegOpenKeyExW` | Clave UTF-16 prestada; salida `HKEY` solo si la apertura de lectura termina correctamente; hilo que consulta el endpoint. | Falta de clave equivale a registro no detectado. |
+| `music::hooked`: `RegCloseKey` | Cierra el `HKEY` anterior en la misma función; no se usa tras cerrarlo. | No cierra la constante `HKEY_LOCAL_MACHINE`. |
+| `music::subkeys` | La clave y los buffers de 64 UTF-16 viven durante la enumeración; copia nombres antes de soltar el buffer; cierra la clave al salir del bucle. | La lista se limita a lo que devuelve la consulta; no modifica el registro. |
+| `music::registry_string` | Ruta, nombre y buffer son del llamante; `RRF_RT_REG_SZ`; llamadas síncronas en el hilo de consulta, sin propiedad transferida. | Limitar longitud al buffer y respetar el terminador es parte del contrato de lectura. |
+| `music::registry_dword` | `u32` local y longitud en bytes prestados; `RRF_RT_REG_DWORD` garantiza tipo y contenido. | El valor no se consume si falla la llamada. |
+| `ui::native::copy_text` | Hilo de UI; `OpenClipboard` se empareja con `CloseClipboard`. La memoria global se bloquea solo para copiar; `SetClipboardData` toma propiedad en éxito y `GlobalFree` limpia en fallo. | Cambia el portapapeles; las pruebas sin escritorio excluyen la acción real. |
+| `ui::native::notify_first_instance` | Clase/título y resultado prestados; `HWND` ajeno no se libera. Mensaje acotado. Si el usuario decide cerrar la otra instancia, `OpenProcess` entrega un handle que se cierra en ambas ramas. | Clase/título no constituyen autenticación del PID. En aislado no se entra en esta ruta si hay otra instancia. |
+| `ui::native::Desktop::new` | Hilo de UI; módulo actual prestado; clase y `WNDPROC` vivos durante el proceso; el `HWND` exitoso pertenece a `Desktop`. | Si falla tras registrar la clase, permanece registrada hasta terminar el proceso. |
+| `ui::native::Desktop::set_hotkey` | Registra y revierte el atajo en el hilo propietario del `HWND`. El estado cambia solo en éxito. | La tecla es global; no se activa sobre otras aplicaciones durante las pruebas. |
+| `ui::native::Desktop::notify_tray_active_once` | `NOTIFYICONDATAW` local con texto acotado; hilo de UI, sin propiedad transferida. | El fallo del globo no altera la propiedad del icono. |
+| `ui::native::Desktop::update_icon` | Icono compartido de recurso del módulo, sin `DestroyIcon`; `NOTIFYICONDATAW` prestado; UI; `NIM_DELETE` retira el icono. | Conserva estado si Explorer rechaza el mensaje. |
+| `ui::native::Desktop::drop` | Elimina atajo e icono e invalida TLS antes de `DestroyWindow`; corre en el hilo creador. | Los fallos en el cierre de recursos se tratan como mejor esfuerzo y quedan fuera de la prueba de reinicio de Explorer. |
+| `ui::native::show_menu` | Menú y submenú creados en UI; etiquetas UTF-16 vivas hasta que la API las copia; el menú raíz se destruye al cerrar. | La propiedad del submenú depende de que se haya adjuntado correctamente. |
+| `ui::native::window_proc` | `extern "system"` de Windows en el hilo dueño del HWND. Lee mensajes y sus valores, no punteros recibidos. El mensaje original y sus parámetros se prestan a `DefWindowProcW`. | El código encolado recupera el `Weak` antes de tocar la interfaz, también si la ventana ya se cerró. |
+| `setup::run_uac_process` | Rutas y argumentos prestados durante ShellExecute; handle de proceso devuelto se cierra después de la espera y lectura del resultado. No se usa desde `--aislado`. | Elevar por ruta exige confiar en la identidad del EXE; esta frontera no autoriza habilitar el instalador. |
+| `ui::attach`: diálogo de instalación VB-CABLE | UTF-16 constantes; hilo de UI; diálogo modal, sin recurso entregado. | Consentimiento antes de arrancar el trabajador. |
+| `ui::attach`: diálogo de reinicio | Igual propiedad y vida; se abandona antes de mostrar el diálogo si hay aislamiento. | El diálogo no es una prueba de reinicio real. |
+| `ui::attach`: diálogo de desinstalación VB-CABLE | Igual propiedad y vida; aceptación explícita, luego ruta de preparación. | Instalar y desinstalar siguen apagados. |
+| `ui::attach`: medidor `K32GetProcessMemoryInfo` | Pseudohandle de proceso sin cierre; tamaño y buffer local de `PROCESS_MEMORY_COUNTERS_EX`; hilo de UI. | No lee los campos si la API falla. |
+| `ui::run`: `SPI_GETWORKAREA` | `RECT` local y sin flags de persistencia; hilo de arranque, no cambia la configuración de pantalla. | Un fallo no da datos fiables de un monitor secundario. |
+| `diagnostics::attach_console` | Consola del padre o nueva consola; no transfiere buffer ni handle. Se usa en el diagnóstico CLI. | Se excluye del arranque normal silencioso. |
+| `diagnostics::alert` | Buffer UTF-16 con terminador vivo hasta volver `MessageBoxW`; hilo del fallo. | Cuadro modal fuera de la secuencia de cierre. |
+| `diagnostics::Instance::acquire` | `CreateMutexW` entrega handle del proceso; al detectar otra instancia destruye el guard local y cierra su handle. | Se comparte por sesión; modo aislado no notifica a otra instancia. |
+| `diagnostics::Instance::drop` | Cierra una sola vez el handle del mutex, también al retornar por error. | No requiere liberar propiedad del mutex porque no solicita adquisición inicial. |
+| `diagnostics::set_autostart`: `RegSetKeyValueW` | Constante `HKEY_CURRENT_USER` no se cierra; buffer del comando prestado hasta devolver; hilo de UI. | La bandera evita entrar antes de leer o escribir la clave. |
+| `diagnostics::set_autostart`: `RegDeleteKeyValueW` | Nombre estático y clave raíz prestada. Ausencia de valor es aceptable. | También inaccesible en modo aislado. |
+| `audio::wasapi::stop_worker_thread` | El `JoinHandle` conserva el handle nativo durante la espera. Si termina se hace `join`; tras timeout se libera el handle al soltarlo sin crear otro hilo. | Un hilo realmente atascado puede seguir vivo hasta terminar el proceso. |
+| `audio::probe::MixFormat::drop` | Memoria de `IAudioClient::GetMixFormat` devuelta con `CoTaskMemFree` tanto en éxito como con `?`. | El guard vive en el hilo COM de la captura. |
+| `audio::probe::Com::acquire` | El HRESULT decide si el hilo adquiere una cuota de inicialización. Con `RPC_E_CHANGED_MODE` no se adquiere cuota nueva. | No desinicializar el estado de otro llamante. |
+| `audio::probe::Com::drop` | Libera la cuota adquirida por el guard, incluso al salir por error, en el mismo hilo. | El guard no cruza de hilo. |
+| `audio::probe::capture_tone` | Interfaces COM propias soltadas antes de desinicializar el hilo; datos de `GetBuffer` prestados hasta `ReleaseBuffer`. Se libera el paquete antes de propagar el error de decodificación. | El puntero y el número de tramas vienen del contrato WASAPI; la prueba acústica real es manual. |
+| `audio::probe::parse_format` | Lee estructura base y GUID desalineado solo si hay `cbSize` suficiente, mientras vive el guard de formato. Contrasta ancho y alineación. | Formatos no admitidos devuelven error sin reinterpretarlos. |
+| `ui::music_ui::open` | `ShellExecuteW` recibe ruta UTF-16 prestada; la aplicación no adquiere handle de proceso. | Abre una acción explícita; no se usa para la comprobación automática. |
+| `cable::open` | Literal terminado en cero; `ShellExecuteW` sin `runas` ni handle persistente. | Una acción manual puede abrir una página o el panel de Sonido. |
+| `audio::priority::Priority::acquire` | El trabajador adquiere un registro MMCSS o conserva la prioridad anterior. El pseudohandle de hilo es prestado. | Si no se pudo cambiar la prioridad, no hay nada que revertir. |
+| `audio::priority::Priority::drop` | Revierte MMCSS o devuelve la prioridad anterior en el mismo trabajador. | Reversión de mejor esfuerzo si Windows rechaza la operación. |
+| `cable::install::sha256_hex` | BCrypt usa un handle predefinido; slices de entrada y salida internos prestados durante la llamada, sin cierre. | Un resultado de error no cuenta como hash válido. |
+| `cable::install::create_protected_directory` | `ConvertStringSecurityDescriptorToSecurityDescriptorW` entrega descriptor liberado con `LocalFree` incluso si falla `CreateDirectoryW`. | La validación de la DACL efectiva del auxiliar no se ejecutó. |
+| `cable::install::verify_signature` | Estado de confianza WinTrust se cierra con `WTD_STATEACTION_CLOSE`. Punteros a cadena, certificado y bytes DER prestados por ese estado, nunca se conservan tras cerrar. | La revocación sin conexión solo puede continuar con coincidencia de los pines. |
+| `cable::install::run_elevated` | `SHELLEXECUTEINFOW` presta argumentos; se cierra el handle del hijo tras esperarlo y leer su estado. | Solo código autorizado podría abrir esta ruta; `--aislado` y el apagado del instalador la bloquean. |
+| `cable::install::set_run_once` | Nombre, clave raíz y datos prestados. Guarda el comando de reanudación antes de reiniciar. | No se usa en aislado; reinicio real no probado. |
+| `cable::install::post_reboot_recovery` | Nombre y clave raíz prestados; retira el valor tras iniciar y vuelve a enumerar. | No se usa en aislado; recuperación tras reinicio real no probada. |
+| `cable::install::stage_and_verify` | `CoCreateGuid` produce un valor por copia, sin handle; precede a la creación exclusiva del directorio de preparación. | Un fallo no entrega identificador ni eleva. |
+| `cable::install::program_data` | `SHGetKnownFolderPath` devuelve cadena propia, copiada antes de `CoTaskMemFree`; el llamante recibe `PathBuf`. | Rechaza rutas no absolutas. |
+| `cable::install::token_elevated` | Pseudohandle de proceso prestado; token propio cerrado aun si `GetTokenInformation` falla. | El código de error se devuelve antes de usar el resultado. |
+| `cable::install::tests::fixture` | `CoCreateGuid` devuelve un valor; el directorio pertenece al guard de la prueba. | No ejecuta el contenido del ZIP. |
+| `cable::download::system_tool` | Buffer local de System32 durante la llamada; devuelve ruta absoluta, no un handle. | Rechaza error y truncamiento. |
+| `cable::download::verify_hash` | BCrypt usa handle predefinido y memoria local acotada; no se transfiere propiedad. | Ante error o hash distinto, el paquete se rechaza. |
+| `cable::detection::default_render_id` | Inicializa/desequilibra COM en su hilo y libera cada ID con `CoTaskMemFree`; interfaces COM por RAII. | No establece otro dispositivo predeterminado. |
+| `cable::detection::endpoints`: enumeración | `IMMDeviceEnumerator`, colección, dispositivos, almacenes y variantes viven dentro del guard COM. | Al fallar un endpoint se evita declarar una lista completa por error. |
+| `cable::detection::endpoints`: destructor `Com` | Revierte la cuota solo si se adquirió, en el mismo hilo. | El guard se destruye después de las interfaces. |
+| `cable::detection::property_name` | La cadena UTF-16 es prestada por `PROPVARIANT` y se copia antes de su destrucción. Se valida tipo y puntero no nulo. | No liberar ni reutilizar la cadena extraída como puntero. |
+| `cable::detection::driver_present`: consulta | DLL de System32 y punteros `extern "system"` con aridad fijada, vivos hasta salir del bloque. | El ABI es un contrato de Windows, no se sustituye por símbolos de un directorio de usuario. |
+| `cable::detection::driver_present`: `SetupApi::drop` | Libera la DLL en el mismo hilo, después de destruir el conjunto de dispositivos. | Los punteros a símbolos no sobreviven a la DLL. |
+| `cable::detection::driver_present`: `DeviceSet::drop` | Devuelve a SetupAPI el conjunto del que es propietario, incluso al fallar la consulta. | No se cierra con `CloseHandle`; usa el destructor de SetupAPI. |
+| `dsp::Tracked::alloc` | Instrumentación de pruebas en el hilo llamante; entrega a `System` el `Layout` original y devuelve su puntero. | Propiedad idéntica al asignador de sistema. |
+| `dsp::Tracked::alloc_zeroed` | Mismo contrato, con inicialización a cero hecha por `System`. | No inicializa memoria por su cuenta. |
+| `dsp::Tracked::realloc` | Reutiliza puntero y layout del llamante; solo `System` transfiere la propiedad o devuelve error. | El llamante conserva las condiciones del `GlobalAlloc`. |
+| `dsp::Tracked::dealloc` | Devuelve al mismo `System` el puntero y layout de la asignación. | El contador no modifica el puntero, ni el asignador entra en el ejecutable normal. |

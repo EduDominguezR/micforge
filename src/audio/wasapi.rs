@@ -14,7 +14,7 @@ use ringbuf::{
 };
 use std::{
     sync::{
-        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed},
+        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering, Ordering::Relaxed},
         Arc,
     },
     thread::{self, JoinHandle},
@@ -229,6 +229,33 @@ struct DspWorker {
     thread: Option<JoinHandle<()>>,
 }
 
+/// Contador global de workers abandonados (join > 2 s): visible en
+/// diagnósticos para detectar acumulación de hilos colgados (F5).
+static ABANDONED_WORKERS: AtomicU64 = AtomicU64::new(0);
+
+fn abandoned_workers() -> u64 {
+    ABANDONED_WORKERS.load(Relaxed)
+}
+
+fn stop_worker_thread(thread: JoinHandle<()>, timeout: Duration) -> bool {
+    use std::os::windows::io::AsRawHandle;
+    use windows::Win32::{
+        Foundation::{HANDLE, WAIT_OBJECT_0},
+        System::Threading::WaitForSingleObject,
+    };
+
+    let millis = timeout.as_millis().min(u128::from(u32::MAX - 1)) as u32;
+    // JoinHandle mantiene abierto el handle hasta terminar la espera.
+    let result = unsafe { WaitForSingleObject(HANDLE(thread.as_raw_handle() as isize), millis) };
+    if result == WAIT_OBJECT_0 {
+        let _ = thread.join();
+        return true;
+    }
+    ABANDONED_WORKERS.fetch_add(1, Relaxed);
+    crate::diagnostics::log_static("DSP worker: espera agotada o fallida; se abandona el join");
+    false
+}
+
 impl DspWorker {
     fn start(
         dsp: Dsp,
@@ -263,7 +290,7 @@ impl DspWorker {
                 let mut empty = 0;
                 let mut gap_since = Instant::now();
                 let mut gap_reported = true;
-                while !stopping.load(Relaxed) {
+                while !stopping.load(Ordering::Acquire) {
                     let count = raw.pop_slice(&mut block);
                     if count == 0 {
                         if !gap_reported && gap_since.elapsed() >= Duration::from_millis(20) {
@@ -306,22 +333,11 @@ impl DspWorker {
 
 impl Drop for DspWorker {
     fn drop(&mut self) {
-        self.stop.store(true, Relaxed);
+        // Release para que el bucle lo observe sin demora artificial; el
+        // bucle duerme como máximo ~1 ms entre comprobaciones.
+        self.stop.store(true, Ordering::Release);
         if let Some(thread) = self.thread.take() {
-            // Bug B fix: join con timeout de 2 s. Si el hilo DSP no termina
-            // (p.ej. dispositivo USB desconectado), abandonamos el join sin
-            // bloquear el hilo de UI indefinidamente.
-            // JoinHandle no tiene timeout nativo; usamos un canal auxiliar.
-            let (tx, rx) = std::sync::mpsc::channel::<()>();
-            std::thread::spawn(move || {
-                let _ = thread.join();
-                let _ = tx.send(());
-            });
-            if rx.recv_timeout(Duration::from_secs(2)).is_err() {
-                // El hilo DSP sigue vivo; lo dejamos correr.
-                // process::exit() se encargará de terminarlo si la app cierra.
-                crate::diagnostics::log_static("DSP worker no terminó en 2 s; se abandona el join");
-            }
+            let _ = stop_worker_thread(thread, Duration::from_secs(2));
         }
     }
 }
@@ -475,7 +491,11 @@ macro_rules! format_stream {
 }
 
 /// Highest absolute sample seen while listening to `name` for `duration`.
-pub fn probe_capture(name: &str, duration: Duration) -> Result<f32, String> {
+pub fn probe_capture(
+    name: &str,
+    duration: Duration,
+    cancelled: &AtomicBool,
+) -> Result<f32, String> {
     let host = host()?;
     let device = unique(host.input_devices().map_err(|e| e.to_string())?, name)?;
     let supported = device.default_input_config().map_err(|e| e.to_string())?;
@@ -492,7 +512,7 @@ pub fn probe_capture(name: &str, duration: Duration) -> Result<f32, String> {
     )?;
     stream.play().map_err(|e| e.to_string())?;
     let start = Instant::now();
-    while start.elapsed() < duration && !error.load(Relaxed) {
+    while start.elapsed() < duration && !error.load(Relaxed) && !cancelled.load(Relaxed) {
         thread::sleep(Duration::from_millis(50));
     }
     drop(stream);
@@ -691,14 +711,15 @@ impl Engine {
     pub fn queue_diagnostics(&self) -> String {
         let c = &self.counters;
         format!(
-            " · Colchón {} ms · Capt. descartes {} / pausas {} · Cable {}↓/{}↑ · Monitor {}↓/{}↑",
+            " · Colchón {} ms · Capt. descartes {} / pausas {} · Cable {}↓/{}↑ · Monitor {}↓/{}↑ · Workers abandonados {}",
             c.target_ms.load(Relaxed),
             c.capture_over.load(Relaxed),
             c.capture_empty.load(Relaxed),
             c.cable_under.load(Relaxed),
             c.cable_over.load(Relaxed),
             c.monitor_under.load(Relaxed),
-            c.monitor_over.load(Relaxed)
+            c.monitor_over.load(Relaxed),
+            abandoned_workers()
         )
     }
 
@@ -721,5 +742,57 @@ impl Engine {
 
     pub fn discard_visual(&mut self) {
         while self.visual.try_pop().is_some() {}
+    }
+}
+
+#[cfg(test)]
+mod worker_tests {
+    use super::*;
+
+    /// F5: un worker dócil termina dentro del límite y no se abandona.
+    #[test]
+    fn stop_worker_termina_a_tiempo() {
+        let before = abandoned_workers();
+        let stop = Arc::new(AtomicBool::new(false));
+        let flag = stop.clone();
+        let handle = thread::spawn(move || {
+            while !flag.load(Ordering::Acquire) {
+                thread::sleep(Duration::from_millis(1));
+            }
+        });
+        stop.store(true, Ordering::Release);
+        assert!(stop_worker_thread(handle, Duration::from_secs(2)));
+        assert_eq!(abandoned_workers(), before);
+    }
+
+    /// F5: un worker que nunca sale se abandona tras el límite (200 ms en
+    /// la prueba) y el contador sube exactamente uno.
+    #[test]
+    fn stop_worker_abandona_si_no_termina() {
+        let before = abandoned_workers();
+        let handle = thread::spawn(|| {
+            thread::sleep(Duration::from_secs(30));
+        });
+        assert!(!stop_worker_thread(handle, Duration::from_millis(200)));
+        assert_eq!(abandoned_workers(), before + 1);
+    }
+
+    /// F5: 200 ciclos rápidos de arranque/parada sin fuga de hilos vivos
+    /// (cada uno termina; la prueba tarda < 2 s).
+    #[test]
+    fn ciclos_rapidos_sin_abandonos() {
+        let before = abandoned_workers();
+        for _ in 0..200 {
+            let stop = Arc::new(AtomicBool::new(false));
+            let flag = stop.clone();
+            let handle = thread::spawn(move || {
+                while !flag.load(Ordering::Acquire) {
+                    thread::sleep(Duration::from_micros(100));
+                }
+            });
+            stop.store(true, Ordering::Release);
+            assert!(stop_worker_thread(handle, Duration::from_secs(2)));
+        }
+        assert_eq!(abandoned_workers(), before);
     }
 }

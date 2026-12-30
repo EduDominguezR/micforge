@@ -1,0 +1,7 @@
+﻿- [x] 0/D6: resguardo, guardas de estado real y base dff0813 compilada y escaneada
+- [x] C: revisión offline y asistente simulado; las dos instalaciones automáticas quedan desactivadas
+- [x] R: 133 pruebas por toolchain, revisión FFI, Goertzel y PE del release MSVC compilado desde ZIP
+- [ ] G: cien ciclos debug, instancia única y TOML inválido verificados; faltan escenarios nativos
+- [ ] E: seis ventanas A/B de 180 s válidas; pico RAM fuera de presupuesto; soak de reposo en curso
+- [ ] F: informes y ZIP del EXE final; publicación bloqueada
+- [ ] Limpieza: última etapa, solo extracciones autorizadas

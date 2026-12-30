@@ -1,0 +1,11 @@
+﻿Arquitectura: x64; subsistema: 2
+10580480 B SHA-256=0D213DF6FB144B46750E0925D4B0767D1856FA32147897DA39CA73FA5F3A5B29
+Manifiesto asInvoker: False
+VERSIONINFO: True
+'--aislado' UTF8= False UTF16LE= False
+'No llega audio al cable. Pulsa Reparar.' UTF8= False UTF16LE= False
+'Ecualizador de m├║sica ┬À Experimental' UTF8= False UTF16LE= False
+'Ôëê38 ms' UTF8= False UTF16LE= False
+'MICFORGE_TEST_PREVIEW_DIR' UTF8= False UTF16LE= False
+'download.vb-audio.com' UTF8= True UTF16LE= False
+'7403be7427bbe1936a40dded082829b6e217fc4f5990fee5cba501f0ae055afa' UTF8= True UTF16LE= False

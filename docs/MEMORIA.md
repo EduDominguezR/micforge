@@ -1,5 +1,9 @@
 # MEMORIA — MicForge (mediciones reales, Windows x64 GNU)
 
+> **HISTÓRICO (línea base anterior).** Este documento conserva las mediciones de la línea base previa a la auditoría v3. Las cifras de abajo corresponden a ese binario y a ese protocolo (60 s); no describen el candidato actual. El estado vigente se resume en `docs/pendientes-auditoria.md` e `INFORME_TECNICO.md`. Meta vigente: RAM ≈25 MB con techo duro 25,67 MB en condiciones equivalentes; protocolo de medición *quiet*: ventanas idle de 180 s, exes intercalados (3 ventanas por exe), misma configuración/tema/estado del motor, sin audio audible (volumen de sesión propio en 0 o silencio) y sin guardar el micrófono (solo niveles/contadores, descartados). La puerta de soak vigente es de **15 minutos (900 s)** por decisión del dueño (ver `docs/decisiones.md` §21); las ventanas de 60 s de esta línea base no la sustituyen.
+
+La [ronda 2](mediciones/2026-12-29-ronda-2.md) registra cierres aislados debug y un microbenchmark del espectro. Esos ensayos no establecen el cumplimiento del presupuesto de RAM o CPU en release.
+
 Toolchain: stable-x86_64-pc-windows-gnu 1.100.0 + WinLibs gcc/windres. Perfil release: opt-level 3, lto fat, codegen-units 1, panic abort, strip. Medido con `tools/medir.ps1` (GetProcessMemoryInfo de psapi.dll), 60 muestras a 1 s, mismo toolchain que el exe entregado.
 
 ## Presupuesto y medición

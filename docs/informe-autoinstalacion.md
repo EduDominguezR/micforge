@@ -1,5 +1,13 @@
 # Informe de Implementación: Instalación y Configuración Automática (MicForge)
 
+## Estado vigente, ronda 2
+
+La instalación automática está desactivada para ambos componentes. VB-CABLE identifica la preparación por GUID, recrea la extracción en una carpeta protegida y verifica el ZIP y todos los hashes antes de la ejecución. La identidad y protección del auxiliar elevado del portable siguen sin demostrarse. La suma de Equalizer APO 1.4.2 se verificó con la descarga oficial y figura en `versions.toml`; su instalador no tiene firma Authenticode y no se verificó un método de registro por CLI soportado.
+
+El asistente ofrece «Ahora no», reapertura, comprobación guiada y botones explícitos de reinicio para el estado simulado. No hay cuenta atrás ni opción para modificar `TrustedPublisher`. Los valores de inicio de audio y reconexión se preservan. `--aislado` bloquea la instalación, la elevación y el reinicio; las pruebas no ejecutan esos pasos. Véase [la revisión de seguridad vigente](vb-cable-seguridad.md).
+
+## Historial de implementación
+
 ## 1. Resumen de lo implementado
 - **Manifiesto embebido ([versions.toml](file:///c:/Users/reyes/OneDrive/Documentos/Proyecto%20predeterminado/MicForge/versions.toml))**:
   - `vbcable`: Pack 45 (`https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack45.zip`), SHA-256 fijado (`b950e39f01af1d04ea623c8f6d8eb9b6ea5c477c637295fabf20631c85116bfb`), firmante esperado `VB-Audio Software`.

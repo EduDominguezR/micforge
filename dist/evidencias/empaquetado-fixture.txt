@@ -1,0 +1,4 @@
+﻿Prueba del empaquetado con un EXE publicado usado únicamente como fixture; no se ejecutó.
+ZIP fuente: 154 entradas; incluye .cargo/config.toml. Extracción y cargo metadata --locked --offline --no-deps correctos.
+ZIP portable: 13 entradas; EXE, config.example.toml, LEEME.md y 10 textos de licencia, hashes iguales a los archivos originales.
+El SHA-256 del portable publicado no cambió.

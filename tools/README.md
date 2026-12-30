@@ -2,6 +2,13 @@
 
 Usa el perfil de desarrollo durante el cierre. Reserva `release` para la entrega aprobada; no generes `small` ni `tiny`.
 
+## Empaquetado (Parte F)
+
+- `tools\crear-instalador.ps1` sincroniza el código a `C:\mfbuild\work` y compila allí con GNU. Prepara los ZIP y las sumas en `%TEMP%\opencode\micforge\candidato-*`. El portable incluye el EXE, `config.example.toml`, `LEEME.md` sin conversiones y las licencias de fuentes. El ZIP de fuentes incluye `.cargo/config.toml` y solo rutas de trabajo versionadas de la lista permitida.
+- `-Executable` permite preparar los ZIP desde un ejecutable ya compilado para el árbol actual. `-WithInstaller` pide además la compilación opcional con Inno Setup 6. Ninguna opción reemplaza `dist`; la publicación se decide después de verificar los paquetes y superar las pruebas, con copia y suma del portable anterior.
+- El `target\` local del repo (artefacto regenerable dentro de OneDrive) no forma parte de ningún paquete y se retira en el cierre por la whitelist de disco.
+- Las mediciones históricas bajo `docs\mediciones\` se conservan etiquetadas HISTÓRICO; los CSV de la raíz no se empaquetan.
+
 - Antes de compilar o testear: `.\tools\limpiar-target.ps1 -ComprobarEspacio` avisa si `C:` tiene menos de 5 GB disponibles.
 - `.\tools\limpiar-target.ps1 -WhatIf` muestra qué cachés incrementales se borrarían sin tocar `release`. Omite `-WhatIf` para hacerlo.
 - `.\tools\limpiar-target.ps1 -Perfil small -WhatIf` muestra el borrado de un perfil concreto.

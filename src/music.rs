@@ -374,6 +374,9 @@ fn endpoint_guid(id: &str) -> Option<&str> {
 
 /// Sin permiso de escritura no hay integración, pero se puede copiar a mano.
 pub fn writable(dir: &Path) -> bool {
+    if crate::isolated() {
+        return false;
+    }
     let probe = dir.join(format!(".micforge-{}.tmp", std::process::id()));
     match OpenOptions::new().create_new(true).write(true).open(&probe) {
         Ok(_) => {
@@ -478,6 +481,7 @@ pub fn verify(
     cancel: &std::sync::atomic::AtomicBool,
 ) -> Result<Effect, String> {
     use std::sync::atomic::Ordering;
+    allow_apo_write().map_err(|error| error.to_string())?;
     let guid = device_guid(&music.device_command)
         .ok_or("No hay una línea Device válida")?
         .to_owned();
@@ -568,7 +572,7 @@ fn registry_dword(key: &str, value: &str) -> Option<u32> {
 }
 
 pub fn config_dir() -> Option<PathBuf> {
-    #[cfg(windows)]
+    #[cfg(all(windows, not(test)))]
     {
         if let Some(path) =
             registry_string(r"SOFTWARE\EqualizerAPO", "ConfigPath").map(PathBuf::from)
@@ -620,7 +624,18 @@ pub fn has_include(dir: &Path) -> io::Result<bool> {
     Ok(included)
 }
 
+fn allow_apo_write() -> io::Result<()> {
+    if crate::isolated() {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "Modo aislado: Equalizer APO en modo de solo lectura",
+        ));
+    }
+    Ok(())
+}
+
 pub fn prepare_include(dir: &Path) -> io::Result<()> {
+    allow_apo_write()?;
     match fs::read_to_string(dir.join("micforge_music.txt")) {
         Ok(text) if text.starts_with(HEADER.trim_end()) => {}
         Ok(_) => {
@@ -659,6 +674,7 @@ fn atomic(path: &Path, data: &[u8]) -> io::Result<()> {
 }
 
 pub fn add_include(dir: &Path) -> io::Result<()> {
+    allow_apo_write()?;
     let path = dir.join("config.txt");
     let text = fs::read_to_string(&path)?;
     if text
@@ -720,6 +736,7 @@ pub fn write_managed(dir: &Path, settings: &Music, test: bool) -> io::Result<()>
 }
 
 fn write_text(dir: &Path, text: &str) -> io::Result<()> {
+    allow_apo_write()?;
     let path = dir.join("micforge_music.txt");
     match fs::read_to_string(&path) {
         Ok(old) if old == text => return Ok(()),
@@ -736,6 +753,9 @@ fn write_text(dir: &Path, text: &str) -> io::Result<()> {
 }
 
 pub fn recover(path: &Path) -> Result<bool, Box<dyn std::error::Error>> {
+    if crate::isolated() {
+        return Ok(false);
+    }
     let mut settings = crate::config::load(path)?;
     if !settings.music.pending_restore {
         return Ok(false);
@@ -781,6 +801,7 @@ pub fn recover_logged(path: &Path) {
 /// retira la línea `Include` de MicForge y borra `micforge_music.txt` (solo
 /// si es nuestro). Idempotente.
 pub fn remove_managed(dir: &Path) -> io::Result<()> {
+    allow_apo_write()?;
     let managed = dir.join("micforge_music.txt");
     if managed.is_file() && !fs::read_to_string(&managed)?.starts_with(HEADER.trim_end()) {
         return Err(io::Error::new(

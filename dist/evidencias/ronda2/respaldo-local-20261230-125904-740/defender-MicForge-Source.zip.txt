@@ -1,0 +1,3 @@
+﻿Scan starting...
+Scan finished.
+Scanning C:\Users\reyes\OneDrive\Documentos\Proyecto predeterminado\MicForge\dist\evidencias\ronda2\respaldo-local-20261230-125904-740\preparacion\MicForge-Source.zip found no threats.

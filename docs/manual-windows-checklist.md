@@ -1,5 +1,24 @@
 # Checklist manual en Windows
 
+> **Estado de esta auditoría (29/12/2026).** La instalación automática de VB-CABLE está desactivada. La sección siguiente se conserva como protocolo para una futura versión que supere las puertas offline. La instalación real sigue **NO VERIFICADA**. Cada soak dura **900 s** en esta auditoría; la regla de producto del buffer adaptativo sigue siendo 30 minutos sin descartes.
+
+Pruebas del dueño pendientes: arrancar sin `--aislado`; verificar instalación y desinstalación oficiales de ambos componentes, rechazo y aceptación de UAC, reinicio y reanudación cuando el fabricante los pida. Probar el caso ya instalado, el rechazo de un paquete alterado en una compilación habilitada y el efecto real de Equalizer APO sobre la salida registrada. El panel comprueba automáticamente los archivos y el registro, pero esa lectura no verifica el efecto acústico. También quedan Windows 10, monitor secundario, medición acústica con hardware y suspensión/reanudación.
+
+## Protocolo futuro para VB-CABLE automático
+
+1. Sin VB-CABLE instalado, abrir MicForge: la aplicación debe ofrecer el instalador automático y **no** instalar nada sin tu confirmación.
+2. Confirmar la instalación: MicForge descarga el paquete oficial, verifica SHA-256 del ZIP, firma, certificado fijado y hash del instalador **antes** de pedir UAC. Si alteras un byte del ZIP descargado (prueba de manipulación), debe rechazarse antes de extraer/elevar.
+3. Aceptar UAC: deben aparecer CABLE Input y CABLE Output en Sonido sin error de INF; pulsa **Actualizar** en MicForge.
+4. Repetir cancelando UAC: no debe arrancar el instalador ni quedar fase residual identificada en `%ProgramData%\MicForge-vbcable-*`; reintentar con el paquete válido debe funcionar.
+5. Caso ya instalado: con el cable presente, la aplicación no debe reinstalar.
+6. Desinstalar desde el botón de la aplicación (misma verificación): el controlador debe desaparecer tras el procedimiento oficial; reinstalar y comprobar ambos extremos y que los dispositivos predeterminados de Windows no cambian.
+7. Reinicio: solo debe reiniciar si pulsas «Reiniciar ahora» (con su confirmación). Tras reiniciar, MicForge debe recuperarse (`RunOnce --post-reboot` se autolimpia, sin bucle) y conservar tu configuración.
+8. Sin internet (revocación no disponible): debe aparecer el aviso de revocación sin conexión y aun así exigirse la doble fijación (ZIP + certificado).
+
+Ruta manual equivalente (fallback): [https://vb-audio.com/Cable/](https://vb-audio.com/Cable/) → extraer el ZIP completo → `VBCABLE_Setup_x64.exe` como administrador desde la carpeta extraída → **Actualizar** en MicForge.
+
+---
+
 Hasta validar la fase 2b, los botones de VB-CABLE abren la página oficial sin elevar MicForge. Extrae todo el ZIP y ejecuta `VBCABLE_Setup_x64.exe` como administrador desde la carpeta extraída. Prueba **Install Driver** o **Remove Driver**, pulsa **Actualizar** y comprueba ambos extremos WASAPI.
 
 Para validar la fase 2b en una compilación de prueba firmada o instalada en `Program Files`:
@@ -16,7 +35,7 @@ Verificación manual pendiente de la auditoría:
 - [ ] Desconectar y reconectar un micrófono USB con reconexión automática activada y desactivada.
 - [ ] Reiniciar Explorer y comprobar iconos normal/silenciado, restauración y cierre a bandeja.
 - [ ] A 100, 125, 150 y 200 %, abrir Avanzado a 820×540 y alcanzar el último control con rueda y teclado. Verificar que Esc cierra primero la lista; luego el panel. Probar también Alt+← y el recorrido Tab.
-- [ ] Procesar audio durante 30 minutos y registrar CPU, colas y pérdidas.
+- [ ] Procesar audio durante 15 minutos (900 s, puerta vigente) y registrar CPU, colas y pérdidas. *(La antigua puerta de 30 minutos queda sustituida por decisión del dueño; no presentes 15 min como 30.)*
 - [ ] Medir con loopback la latencia extremo a extremo; no confundirla con la estimación interna de la interfaz.
 
 Usar el binario MSVC o, para las pruebas locales, `dist\Auditoria-GNU\MicForge.exe`
@@ -49,7 +68,7 @@ de `%APPDATA%\MicForge\logs\crash.log` si existe, sin borrar el registro.
 - [ ] Abrir/cerrar la configuración, cerrar la app y volver a abrir: el estado
       se conserva (está en `config.toml` como `config_open`).
 - [ ] Sin VB-CABLE, el estado vacío dice
-      **«VB-CABLE no instalado · Descargar»**; el botón abre la página oficial.
+      **«VB-CABLE no instalado · Configurar»**; el botón abre el asistente y este enlaza a la página oficial.
 - [ ] Las etiquetas de frecuencia dicen **100 Hz**, **330 Hz**, **1 kHz**,
       **3,3 kHz** y **8,5 kHz** en Aura, Cyberpunk y Gamer.
 - [ ] No queda la fila de metadatos duplicada bajo el título ni un hueco bajo

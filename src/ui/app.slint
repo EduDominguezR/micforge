@@ -210,17 +210,12 @@ export component Studio inherits Window {
     in-out property <string> setup-stage: "consent";
     in-out property <bool> setup-install-vbcable: true;
     in-out property <bool> setup-install-eapo: false;
-    in-out property <bool> setup-eapo-available: false;
-    in-out property <bool> setup-trust-cert-available: false;
-    in-out property <bool> setup-trust-vb-cert: false;
     in-out property <string> setup-status: "";
-    in-out property <string> setup-eapo-device: "";
-    in-out property <int> setup-reboot-seconds: 15;
     callback start-auto-setup();
-    callback confirm-eapo-manual();
-    callback cancel-auto-reboot();
+    callback setup-verified();
     callback close-setup-wizard();
-    callback open-sound-panel();
+    callback open-setup-page(bool);
+    callback open-setup-wizard();
     callback uninstall-cable();
     in property <string> diagnostics;
     in property <string> latency;
@@ -292,9 +287,13 @@ export component Studio inherits Window {
         if root.installing-cable { install-keys.focus(); }
         else if root.config-open { advanced-keys.focus(); }
     }
+    changed setup-wizard-open => {
+        if root.setup-wizard-open { setup-keys.focus(); }
+        else if root.config-open { advanced-keys.focus(); }
+    }
 
     if !root.show-presets: VerticalLayout {
-        visible: !root.config-open && !root.installing-cable;
+        visible: !root.config-open && !root.installing-cable && !root.setup-wizard-open;
         padding: 14px;
         spacing: Theme.space-2;
 
@@ -518,7 +517,7 @@ export component Studio inherits Window {
         horizontal-tiling: repeat; vertical-tiling: repeat;
     }
     presets-keys := FocusScope {
-        visible: root.show-presets && !root.installing-cable;
+        visible: root.show-presets && !root.installing-cable && !root.setup-wizard-open;
         enabled: self.visible;
         key-pressed(event) => { return root.back-key(event) ? accept : reject; }
         if root.show-presets: VerticalLayout {
@@ -664,14 +663,14 @@ export component Studio inherits Window {
     }
     // Avanzado: panel superpuesto, no empuja el HUD.
     Rectangle {
-        visible: root.config-open && !root.installing-cable;
+        visible: root.config-open && !root.installing-cable && !root.setup-wizard-open;
         x: 0; y: 0; width: root.width; height: root.height;
         z: 150;
         background: Theme.bg.with-alpha(0.85);
         TouchArea { clicked => { root.change-config-open(false); } }
     }
     Rectangle {
-        visible: root.config-open && !root.installing-cable;
+        visible: root.config-open && !root.installing-cable && !root.setup-wizard-open;
         x: 12px; y: 12px;
         width: root.width - 24px; height: root.height - 24px;
         z: 160;
@@ -721,12 +720,7 @@ export component Studio inherits Window {
                                     padding: 12px; spacing: 7px;
                                     HorizontalLayout {
                                         spacing: 8px;
-                                        Label { text: "Ecualizador de música · Experimental"; font-weight: 700; font-size: 16px; horizontal-stretch: 1; }
-                                        if root.music-view.verified: Text {
-                                            text: "Verificado en este equipo"; color: Theme.secondary;
-                                            font-family: Theme.family; font-size: 12px;
-                                            vertical-alignment: center;
-                                        }
+                                        Label { text: "Ecualizador de música · Equalizer APO"; font-weight: 700; font-size: 16px; horizontal-stretch: 1; }
                                         StudioButton {
                                             text: root.music-open ? "Plegar" : "Abrir"; compact: true;
                                             horizontal-stretch: 0; preset-role: secondary;
@@ -794,8 +788,15 @@ export component Studio inherits Window {
                                         if root.cable-state == CableStatus.missing: StudioButton {
                                             compact: true;
                                             enabled: !root.refreshing-devices;
-                                            text: "VB-CABLE no instalado · Descargar";
-                                             clicked => { root.open-guide(); }
+                                            text: "VB-CABLE no instalado · Configurar";
+                                             clicked => { root.open-setup-wizard(); }
+                                             focus-anchor: root.advanced-focus-anchor(self.absolute-position.y);
+                                             focus-entered(y, h) => { root.reveal-advanced(y, h); }
+                                        }
+                                        StudioButton {
+                                            compact: true;
+                                            text: "Configurar componentes";
+                                             clicked => { root.open-setup-wizard(); }
                                              focus-anchor: root.advanced-focus-anchor(self.absolute-position.y);
                                              focus-entered(y, h) => { root.reveal-advanced(y, h); }
                                         }
@@ -982,96 +983,90 @@ export component Studio inherits Window {
         }
         }
     }
-    // Asistente de instalación y configuración automática (overlay persistente, sin PopupWindow).
     Rectangle {
         visible: root.setup-wizard-open;
         x: 0; y: 0; width: root.width; height: root.height;
         z: 185;
         background: Theme.bg;
         TouchArea { scroll-event(event) => { return accept; } }
+        setup-keys := FocusScope {
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                root.close-setup-wizard();
+                return accept;
+            }
+            return reject;
+        }
         VerticalLayout {
-            padding: 40px; spacing: 14px; alignment: center;
+            padding: min(40px, root.width / 20); spacing: 12px; alignment: center;
             Label {
                 text: root.setup-stage == "done" ? "Listo"
                     : root.setup-stage == "reboot" ? "Reinicio necesario"
                     : root.setup-stage == "eapo-manual" ? "Configurar Equalizer APO"
-                    : root.setup-stage == "progress" ? "Instalando y configurando…"
-                    : "Instalación y configuración automática";
+                    : root.setup-stage == "progress" ? "Comprobando componentes"
+                    : "Configurar componentes";
                 font-size: 22px; font-weight: 700; horizontal-alignment: center;
             }
             if root.setup-stage == "consent": VerticalLayout {
                 spacing: 10px;
-                Meta { text: "Tras una sola confirmación, MicForge descargará desde los sitios oficiales e instalará lo necesario. Windows mostrará un aviso UAC y puede mostrar el diálogo del driver."; wrap: word-wrap; }
+                Meta { text: "Elige qué componentes quieres comprobar. Si falta alguno, el asistente te indicará cómo configurarlo. La instalación automática está desactivada."; wrap: word-wrap; }
                 StudioCheck {
-                    text: "VB-CABLE Virtual Audio (Pack 45 · vb-audio.com · ~1.3 MB) — necesario para la voz";
+                    text: "VB-CABLE para enviar la voz a otras aplicaciones";
                     checked <=> root.setup-install-vbcable;
                 }
                 StudioCheck {
-                    text: "Equalizer APO 1.4.2 (sourceforge.net · ~12 MB) — ecualizador de música";
+                    text: "Equalizer APO para ecualizar la salida de música";
                     checked <=> root.setup-install-eapo;
-                    enabled: root.setup-eapo-available;
-                }
-                if !root.setup-eapo-available: Meta {
-                    text: "Equalizer APO desactivado: SHA-256 no fijado en versions.toml; requiere verificación en VM limpia.";
-                    wrap: word-wrap;
-                }
-                StudioCheck {
-                    text: "Confiar en el editor VB-Audio para evitar el diálogo del driver (opcional; instala solo ese certificado en TrustedPublisher y se revierte al desinstalar)";
-                    checked <=> root.setup-trust-vb-cert;
-                    enabled: root.setup-trust-cert-available;
-                }
-                if !root.setup-trust-cert-available: Meta {
-                    text: "Confiar en el certificado desactivado: huella del editor pendiente de verificar en VM limpia.";
-                    wrap: word-wrap;
                 }
                 HorizontalLayout {
                     alignment: center; spacing: 10px;
-                    StudioButton { text: "Instalar y configurar todo"; clicked => { root.start-auto-setup(); } }
-                    StudioButton { text: "Omitir"; clicked => { root.close-setup-wizard(); } }
+                    StudioButton {
+                        text: "Comprobar";
+                        enabled: root.setup-install-vbcable || root.setup-install-eapo;
+                        clicked => { root.start-auto-setup(); }
+                    }
+                    StudioButton { text: "Ahora no"; clicked => { root.close-setup-wizard(); } }
                 }
             }
             if root.setup-stage == "progress": VerticalLayout {
                 spacing: 12px; alignment: center;
                 Meta { text: root.setup-status; wrap: word-wrap; horizontal-alignment: center; }
-                Rectangle {
-                    width: 260px; height: 6px; background: Theme.panel; border-radius: 3px;
-                    Rectangle { x: root.install-shift * 208px; width: 52px; height: 6px; background: Theme.accent; border-radius: 3px; }
-                }
             }
             if root.setup-stage == "eapo-manual": VerticalLayout {
                 spacing: 12px; alignment: center;
                 Meta {
-                    text: "En el Configurator de Equalizer APO: marca solo \"" + root.setup-eapo-device + "\"; desmarca micrófonos, CABLE Input y CABLE Output.";
+                    text: root.setup-status;
                     wrap: word-wrap; horizontal-alignment: center;
                 }
-                HorizontalLayout {
-                    alignment: center; spacing: 10px;
-                    StudioButton { text: "Ya lo he configurado"; clicked => { root.confirm-eapo-manual(); } }
-                }
+                StudioButton { text: "Abrir guía oficial"; clicked => { root.open-setup-page(true); } }
+                StudioButton { text: "Comprobar registro"; clicked => { root.start-auto-setup(); } }
+                StudioButton { text: "Ahora no"; clicked => { root.close-setup-wizard(); } }
             }
             if root.setup-stage == "reboot": VerticalLayout {
                 spacing: 12px; alignment: center;
-                Meta { text: "Es necesario reiniciar Windows para activar VB-CABLE. Se reanudará automáticamente en " + root.setup-reboot-seconds + " s."; wrap: word-wrap; horizontal-alignment: center; }
+                Meta { text: root.setup-status; wrap: word-wrap; horizontal-alignment: center; }
                 HorizontalLayout {
                     alignment: center; spacing: 10px;
-                    StudioButton { text: "Cancelar"; clicked => { root.cancel-auto-reboot(); } }
+                    StudioButton { text: "Reiniciar ahora"; clicked => { root.reboot-now(); } }
+                    StudioButton { text: "Reiniciar más tarde"; clicked => { root.close-setup-wizard(); } }
                 }
+            }
+            if root.setup-stage == "error": VerticalLayout {
+                spacing: 12px; alignment: center;
+                Meta { text: root.setup-status; wrap: word-wrap; horizontal-alignment: center; }
+                if root.setup-install-vbcable: StudioButton {
+                    text: "Abrir página de VB-Audio";
+                    clicked => { root.open-setup-page(false); }
+                }
+                StudioButton { text: "Reintentar"; clicked => { root.start-auto-setup(); } }
+                StudioButton { text: "Ahora no"; clicked => { root.close-setup-wizard(); } }
             }
             if root.setup-stage == "done": VerticalLayout {
                 spacing: 12px; alignment: center;
-                Meta { text: root.capture-hint; wrap: word-wrap; horizontal-alignment: center; }
-                StudioCheck {
-                    text: "Iniciar MicForge con Windows, minimizado en la bandeja";
-                    checked: root.start-with-windows;
-                    toggled(checked) => { root.change-start-with-windows(checked); }
-                }
-                Meta { text: "Se puede cambiar después en Configuración."; wrap: word-wrap; horizontal-alignment: center; }
-                HorizontalLayout {
-                    alignment: center; spacing: 10px;
-                    StudioButton { text: "Abrir Sonido"; clicked => { root.open-sound-panel(); } }
-                    StudioButton { text: "Empezar"; clicked => { root.close-setup-wizard(); } }
-                }
+                Meta { text: root.setup-status; wrap: word-wrap; horizontal-alignment: center; }
+                StudioButton { text: "Cerrar"; clicked => { root.close-setup-wizard(); } }
             }
+        }
         }
     }
     // Único overlay de desplegables: último hijo de la ventana, siempre existe.

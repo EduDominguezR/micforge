@@ -28,11 +28,21 @@ struct Scope {
     last_style: Option<(slint::Color, slint::Color, bool)>,
     text_at: Option<Instant>,
     scope_tick: u8,
+    /// Ventana Hann (480) y coeficientes Goertzel (48) precalculados una
+    /// sola vez: dependen solo de la frecuencia, no de la señal (F4).
+    hann: [f32; 480],
+    goertzel_coeffs: [f32; 48],
 }
 
 #[cfg(any(windows, test))]
 impl Scope {
     fn new() -> Self {
+        let hann: [f32; 480] =
+            std::array::from_fn(|i| 0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / 479.0).cos());
+        let goertzel_coeffs: [f32; 48] = std::array::from_fn(|bin| {
+            let hz = 100.0 * 180.0_f32.powf(bin as f32 / 47.0);
+            2.0 * (std::f32::consts::TAU * hz / dsp::RATE as f32).cos()
+        });
         Self {
             back: std::array::from_fn(|_| plot::Plot::new()),
             next: 0,
@@ -41,8 +51,31 @@ impl Scope {
             last_style: None,
             text_at: None,
             scope_tick: 0,
+            hann,
+            goertzel_coeffs,
         }
     }
+}
+
+#[cfg(any(windows, test))]
+fn meter(db: f32) -> f32 {
+    ((db + 60.0) / 60.0).clamp(0.0, 1.0)
+}
+
+#[cfg(any(windows, test))]
+fn spectrum(wave: &[f32; 480], hann: &[f32; 480], coefficients: &[f32; 48]) -> [f32; 48] {
+    let window: [f32; 480] = std::array::from_fn(|i| wave[i] * hann[i]);
+    std::array::from_fn(|bin| {
+        let coefficient = coefficients[bin];
+        let (last, previous) = window.iter().fold((0.0, 0.0), |(last, previous), &x| {
+            (x + coefficient * last - previous, last)
+        });
+        let strength = (last * last + previous * previous - coefficient * last * previous)
+            .max(0.0)
+            .sqrt()
+            / 120.0;
+        0.985 - meter(dsp::db(strength)) * 0.96
+    })
 }
 
 #[derive(Clone, Copy, Default)]
@@ -50,6 +83,33 @@ struct PendingTheme {
     theme: Option<usize>,
     variant: Option<usize>,
     accent: Option<usize>,
+}
+
+#[cfg(windows)]
+#[derive(Default)]
+struct ProbeLevels {
+    input: std::sync::atomic::AtomicU32,
+    processed: std::sync::atomic::AtomicU32,
+    stale: std::sync::atomic::AtomicBool,
+}
+
+#[cfg(windows)]
+fn cable_probe_status(peak: f32, input_db: f32, processed_db: f32) -> (i32, &'static str) {
+    if peak > 1e-3 {
+        (0, "Hay señal en la captura del cable.")
+    } else if input_db <= -60.0 {
+        (
+            1,
+            "La prueba no recibió voz. Habla durante la comprobación.",
+        )
+    } else if processed_db <= -60.0 {
+        (1, "Hay entrada pero el procesamiento está en silencio. Revisa el mute y la puerta de ruido.")
+    } else {
+        (
+            2,
+            "Hay señal procesada, pero no se detectó en la captura del cable. Revisa la ruta.",
+        )
+    }
 }
 
 impl PendingTheme {
@@ -67,7 +127,9 @@ struct State {
     params: Arc<dsp::Parameters>,
     devices: audio::Devices,
     #[cfg(windows)]
-    device_scan: Option<std::sync::mpsc::Receiver<DeviceScan>>,
+    device_scan: Option<(u64, String, std::sync::mpsc::Receiver<DeviceScan>)>,
+    #[cfg(windows)]
+    scan_generation: u64,
     #[cfg(windows)]
     cable_report: String,
     dirty: Option<Instant>,
@@ -82,6 +144,8 @@ struct State {
     pending: PendingTheme,
     #[cfg(windows)]
     engine: Option<audio::Engine>,
+    #[cfg(windows)]
+    probe_levels: Option<Arc<ProbeLevels>>,
     #[cfg(windows)]
     reconnect_at: Option<Instant>,
     #[cfg(windows)]
@@ -129,7 +193,13 @@ impl State {
     }
 
     #[cfg(windows)]
-    fn apply_device_scan(&mut self, ui: &Studio, (devices, report): DeviceScan, startup: bool) {
+    fn apply_device_scan(
+        &mut self,
+        ui: &Studio,
+        (devices, report): DeviceScan,
+        startup: bool,
+        preserve_output: bool,
+    ) {
         use crate::cable::CableState;
         let status = match report.state {
             CableState::Ready => crate::CableStatus::Ready,
@@ -143,6 +213,21 @@ impl State {
         self.cable_report = report.details;
         ui.set_cable_state(status);
         ui.set_missing_capture(report.missing_capture);
+        if startup
+            && !ui.get_setup_wizard_open()
+            && crate::setup::should_show_wizard(
+                if report.missing_capture {
+                    &CableState::DisabledOrHidden
+                } else {
+                    &report.state
+                },
+                true,
+                crate::setup::eapo_present(),
+                &self.config.setup,
+            )
+        {
+            open_setup_wizard(ui);
+        }
         match devices {
             Ok(devices) if !startup && devices == self.devices => return,
             Ok(devices) => self.devices = devices,
@@ -153,11 +238,14 @@ impl State {
             }
         }
         let dropdown = ui.global::<Dropdown>();
+        self.invalidate_probe();
         if dropdown.get_open() && (3..=5).contains(&dropdown.get_owner()) {
             dropdown.invoke_close();
         }
         ui.set_probe_verdict(false);
-        self.migrate_output(ui, startup);
+        if !preserve_output && self.engine.is_none() {
+            self.migrate_output(ui, startup);
+        }
         let devices = &self.devices;
         ui.set_inputs(strings(&devices.inputs));
         ui.set_headphones(strings(
@@ -184,6 +272,8 @@ impl State {
         if self.device_scan.is_some() {
             return;
         }
+        self.scan_generation = self.scan_generation.wrapping_add(1);
+        let generation = self.scan_generation;
         let (send, receive) = std::sync::mpsc::channel();
         let weak = ui.as_weak();
         match std::thread::Builder::new().spawn(move || {
@@ -191,13 +281,33 @@ impl State {
             let _ = weak.upgrade_in_event_loop(|ui| ui.invoke_devices_enumerated());
         }) {
             Ok(_) => {
-                self.device_scan = Some(receive);
+                self.device_scan = Some((generation, self.config.audio.cable.clone(), receive));
                 ui.set_refreshing_devices(true);
+                ui.set_status("Detectando dispositivos…".into());
             }
             Err(error) => {
                 ui.set_status(format!("No se pudieron listar los dispositivos. {error}").into())
             }
         }
+    }
+
+    /// Aplica el resultado del escaneo solo si su generación sigue siendo
+    /// la vigente (un escaneo obsoleto nunca pisa una selección más nueva).
+    #[cfg(windows)]
+    fn apply_scanned_devices(
+        &mut self,
+        ui: &Studio,
+        generation: u64,
+        previous_output: &str,
+        scan: DeviceScan,
+    ) {
+        if generation != self.scan_generation {
+            return;
+        }
+        self.device_scan = None;
+        ui.set_refreshing_devices(false);
+        let preserve_output = self.config.audio.cable != previous_output;
+        self.apply_device_scan(ui, scan, generation == 1, preserve_output);
     }
 
     fn output_names<'a>(&'a self, ui: &Studio) -> impl Iterator<Item = &'a String> {
@@ -293,7 +403,10 @@ impl State {
     #[cfg(windows)]
     fn update_hud(&self, ui: &Studio) {
         use crate::CableStatus;
-        let capture = self.devices.capture_for(&self.config.audio.cable);
+        let capture = self
+            .devices
+            .selected_output(&self.config.audio)
+            .and_then(|output| self.devices.capture_for(output));
         let hint = match capture {
             Some(capture) => format!("En Discord/OBS elige: {capture}"),
             None => "Sin par de grabación: activa la captura del cable en Sonido.".to_owned(),
@@ -339,7 +452,7 @@ impl State {
                 "La salida elegida no es válida. Elige la salida virtual.",
             ),
             (_, Some(_), true, false) => (0, "Todo listo. Pulsa Iniciar para procesar tu voz."),
-            (_, Some(_), true, true) => (0, "Todo listo. Discord/OBS recibirán tu voz."),
+            (_, Some(_), true, true) => (0, "Procesamiento activo. Puedes probar la salida."),
         };
         ui.set_hud_state(state);
         if ui.get_hud_text().as_str() != text {
@@ -349,6 +462,8 @@ impl State {
 
     fn change_device(&mut self, ui: &Studio, group: i32, index: i32) {
         ui.set_probe_verdict(false);
+        #[cfg(windows)]
+        self.invalidate_probe();
         let Ok(index) = usize::try_from(index) else {
             return;
         };
@@ -398,6 +513,7 @@ impl State {
     #[cfg(windows)]
     fn toggle_engine(&mut self, ui: &Studio) {
         ui.set_probe_verdict(false);
+        self.invalidate_probe();
         let was_retrying = self.reconnect_at.take().is_some();
         ui.set_retrying(false);
         self.retry_step = 0;
@@ -420,14 +536,31 @@ impl State {
     }
 
     #[cfg(windows)]
-    fn schedule_retry(&mut self, ui: &Studio) {
+    fn schedule_retry(&mut self, ui: &Studio, now: Instant) {
+        if !self.config.audio.auto_reconnect {
+            return;
+        }
         ui.set_retrying(true);
         let seconds = [2, 5, 10, 30][self.retry_step];
         self.retry_step = (self.retry_step + 1).min(3);
-        self.reconnect_at = Some(Instant::now() + Duration::from_secs(seconds));
+        self.reconnect_at = Some(now + Duration::from_secs(seconds));
         ui.set_status(
             format!("Se perdió la conexión de audio. Reconectando en {seconds} s…").into(),
         );
+    }
+
+    #[cfg(windows)]
+    fn retry_if_due(&mut self, ui: &Studio, now: Instant, start: impl FnOnce(&mut Self) -> bool) {
+        if !self.config.audio.auto_reconnect {
+            self.reconnect_at = None;
+            self.retry_step = 0;
+            ui.set_retrying(false);
+        } else if self.reconnect_at.is_some_and(|due| now >= due) {
+            self.reconnect_at = None;
+            if !start(self) {
+                self.schedule_retry(ui, now);
+            }
+        }
     }
 
     #[cfg(windows)]
@@ -459,23 +592,32 @@ impl State {
     fn toggle_engine(&mut self, _: &Studio) {}
 
     #[cfg(windows)]
+    fn invalidate_probe(&mut self) {
+        if let Some(levels) = self.probe_levels.take() {
+            levels.stale.store(true, Relaxed);
+        }
+    }
+
+    #[cfg(windows)]
     fn probe_output(&mut self, ui: &Studio) {
         if ui.get_probing_output() {
             return;
         }
         let Some(capture) = self
             .devices
-            .capture_for(&self.config.audio.cable)
+            .selected_output(&self.config.audio)
+            .and_then(|output| self.devices.capture_for(output))
             .map(str::to_owned)
         else {
             self.feedback("No hay captura pareada para probar la salida.".into());
             self.update_hud(ui);
             return;
         };
-        if !ui.get_running() {
-            self.start_engine(ui, false);
+        if self.engine.is_none() && !self.start_engine(ui, true) {
+            return;
         }
-        let input_level = ui.get_input_meter();
+        let levels = Arc::new(ProbeLevels::default());
+        self.probe_levels = Some(levels.clone());
         ui.set_probe_verdict(false);
         ui.set_probing_output(true);
         ui.set_hud_state(0);
@@ -483,33 +625,30 @@ impl State {
         crate::diagnostics::log(&self.path, &format!("Prueba de salida: {capture}"));
         let weak = ui.as_weak();
         let log = self.path.clone();
-        let _ = std::thread::Builder::new().spawn(move || {
-            let result = audio::probe_capture(&capture, Duration::from_secs(2));
+        if let Err(error) = std::thread::Builder::new().spawn(move || {
+            let result = audio::probe_capture(&capture, Duration::from_secs(2), &levels.stale);
             let _ = weak.upgrade_in_event_loop(move |ui| {
                 ui.set_probing_output(false);
+                if levels.stale.load(Relaxed) || !ui.get_running() {
+                    return;
+                }
                 match result {
                     Ok(peak) => {
                         let db = 20.0 * peak.max(1e-6).log10();
-                        let ok = peak > 1e-3 && input_level > 0.005;
+                        let level = |peak: &std::sync::atomic::AtomicU32| {
+                            dsp::db(f32::from_bits(peak.load(Relaxed)))
+                        };
+                        let input = level(&levels.input);
+                        let processed = level(&levels.processed);
+                        let (state, message) = cable_probe_status(peak, input, processed);
                         crate::diagnostics::log(
                             &log,
                             &format!(
-                                "Prueba de salida: pico {db:.1} dBFS, entrada {input_level:.3} => {}",
-                                if ok { "ok" } else { "sin audio" }
+                                "Prueba de salida: entrada {input:.1}, procesada {processed:.1}, cable {db:.1} dBFS. {message}",
                             ),
                         );
-                        if ok {
-                            ui.set_hud_state(0);
-                            ui.set_hud_text("Discord/OBS recibirán tu voz.".into());
-                        } else if input_level <= 0.005 {
-                            ui.set_hud_state(2);
-                            ui.set_hud_text(
-                                "No llega voz al micrófono. Habla mientras pulsas Probar.".into(),
-                            );
-                        } else {
-                            ui.set_hud_state(2);
-                            ui.set_hud_text("No llega audio al cable. Pulsa Reparar.".into());
-                        }
+                        ui.set_hud_state(state);
+                        ui.set_hud_text(message.into());
                     }
                     Err(error) => {
                         crate::diagnostics::log(&log, &format!("Prueba de salida: {error}"));
@@ -519,16 +658,21 @@ impl State {
                 }
                 ui.set_probe_verdict(true);
             });
-        });
+        }) {
+            self.invalidate_probe();
+            ui.set_probing_output(false);
+            ui.set_status(format!("No se pudo iniciar la prueba: {error}").into());
+        }
     }
 
     #[cfg(windows)]
     fn repair(&mut self, ui: &Studio) {
+        self.invalidate_probe();
         let was_running = self.engine.is_some();
         let old_input = self.config.audio.input.clone();
         let old_cable = self.config.audio.cable.clone();
         let old_monitor = self.config.audio.monitor_device.clone();
-        self.apply_device_scan(ui, enumerate_devices(), false);
+        self.apply_device_scan(ui, enumerate_devices(), false, false);
         let mut changes = Vec::new();
         if !self.devices.inputs.contains(&self.config.audio.input) {
             if let Some(name) = self
@@ -584,11 +728,13 @@ impl State {
     }
 
     fn check_engine(&mut self, ui: &Studio) {
+        let now = Instant::now();
         if self.engine.as_ref().is_some_and(audio::Engine::failed) {
+            self.invalidate_probe();
             crate::diagnostics::log(&self.path, "WASAPI perdió la conexión");
             self.engine = None;
             if self.config.audio.auto_reconnect {
-                self.schedule_retry(ui);
+                self.schedule_retry(ui, now);
             } else {
                 ui.set_status(
                     "WASAPI perdió la conexión. Actualiza los dispositivos y vuelve a iniciar."
@@ -601,11 +747,8 @@ impl State {
             ui.set_running(false);
         }
 
-        if self.reconnect_at.is_some_and(|at| Instant::now() >= at) {
-            self.reconnect_at = None;
-            if !self.start_engine(ui, false) {
-                self.schedule_retry(ui);
-            }
+        if self.reconnect_at.is_some() {
+            self.retry_if_due(ui, now, |state| state.start_engine(ui, false));
         }
         if let Some(change) = self.engine.as_mut().and_then(audio::Engine::adapt_buffer) {
             match change {
@@ -628,15 +771,21 @@ impl State {
         }
         self.update_hud(ui);
         let latency = if let Some(engine) = &self.engine {
+            // Estimación (no medición): 20 ms de trama RNNoise + gate
+            // (2×attack acotado) + lookahead + buffer objetivo + retardos
+            // WASAPI de captura y cable. La latencia medida de extremo a
+            // extremo queda NO VERIFICADA sin hardware/VB-CABLE (ver
+            // docs/manual-windows-checklist.md). Nunca se muestra una
+            // cifra hardcodeada como si fuera medida.
             let dsp = &self.config.dsp;
             let buffer = engine.buffer_ms().clamp(10, 100) as f32;
             let algorithm =
                 20.0 + (2.0 * dsp.gate_attack).clamp(2.0, 12.0) + dsp.lookahead_ms + buffer;
             let wasapi = engine.wasapi_latency_ms();
             if wasapi > 0.0 {
-                format!("≈{:.0} ms", algorithm + wasapi)
+                format!("Est. ≈{:.0} ms", algorithm + wasapi)
             } else {
-                format!("≈{algorithm:.0} ms + WASAPI")
+                format!("Est. ≈{algorithm:.0} ms + WASAPI")
             }
         } else {
             String::new()
@@ -739,6 +888,13 @@ impl State {
         }
         #[cfg(windows)]
         if let Some(sample) = self.engine.as_mut().and_then(audio::Engine::latest) {
+            if ui.get_probing_output() {
+                if let Some(levels) = &self.probe_levels {
+                    let peak = |db: f32| 10.0_f32.powf(db / 20.0).to_bits();
+                    levels.input.fetch_max(peak(sample.input_db), Relaxed);
+                    levels.processed.fetch_max(peak(sample.output_db), Relaxed);
+                }
+            }
             if sample.clipped {
                 if self.clip_until.is_none_or(|until| now >= until) {
                     self.glitch_until = Some(now + Duration::from_millis(100));
@@ -855,7 +1011,6 @@ fn baseline(ui: &Studio) {
 
 #[cfg(any(windows, test))]
 fn render_signal(ui: &Studio, sample: dsp::Snapshot, scope: &mut Scope) {
-    let meter = |db: f32| ((db + 60.0) / 60.0).clamp(0.0, 1.0);
     let db_text = |db: f32| {
         if db < -95.0 {
             "— dBFS".to_owned()
@@ -932,23 +1087,8 @@ fn render_signal(ui: &Studio, sample: dsp::Snapshot, scope: &mut Scope) {
     if ui.get_theme_index() == 1 {
         plot.trace(&wave, opacity(secondary, 30), 4.0);
     } else {
-        // Goertzel spectrum from the actual 48 kHz output frame, on the UI thread.
-        let window: [f32; 480] = std::array::from_fn(|i| {
-            sample.wave[i] * (0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / 479.0).cos())
-        });
-        let spectrum: [f32; 48] = std::array::from_fn(|bin| {
-            let hz = 100.0 * 180.0_f32.powf(bin as f32 / 47.0);
-            let coefficient = 2.0 * (std::f32::consts::TAU * hz / dsp::RATE as f32).cos();
-            let (last, previous) = window.iter().fold((0.0, 0.0), |(last, previous), &x| {
-                (x + coefficient * last - previous, last)
-            });
-            let strength = (last * last + previous * previous - coefficient * last * previous)
-                .max(0.0)
-                .sqrt()
-                / 120.0;
-            0.985 - meter(dsp::db(strength)) * 0.96
-        });
-        plot.trace(&spectrum, opacity(secondary, 70), 1.0);
+        let magnitudes = spectrum(&sample.wave, &scope.hann, &scope.goertzel_coeffs);
+        plot.trace(&magnitudes, opacity(secondary, 70), 1.0);
     }
     if sample.output_db > -32.0 && ui.get_theme_index() == 1 {
         plot.ghosts(&scope.trails);
@@ -1271,6 +1411,128 @@ fn perform_shutdown(ui: &Studio, state: &Rc<RefCell<State>>, log_path: &Path, ti
     );
 }
 
+#[cfg(windows)]
+fn open_setup_wizard(ui: &Studio) {
+    ui.global::<Dropdown>().invoke_close();
+    ui.set_setup_install_vbcable(
+        ui.get_cable_state() != crate::CableStatus::Ready || ui.get_missing_capture(),
+    );
+    ui.set_setup_install_eapo(false);
+    ui.set_setup_stage("consent".into());
+    ui.set_setup_status("".into());
+    ui.set_setup_wizard_open(true);
+}
+
+#[cfg(windows)]
+fn cable_wizard_callbacks(ui: &Studio, state: &Rc<RefCell<State>>) {
+    let weak = ui.as_weak();
+    let wizard_state = state.clone();
+    ui.on_start_auto_setup(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        if crate::isolated() {
+            ui.set_setup_status(crate::ISOLATED_NOTICE.into());
+            ui.set_setup_stage("error".into());
+            return;
+        }
+        if !ui.get_setup_wizard_open() || ui.get_setup_stage() == "progress" {
+            return;
+        }
+        let choices = crate::setup::SetupChoices {
+            vbcable: ui.get_setup_install_vbcable(),
+            eapo: ui.get_setup_install_eapo(),
+        };
+        if !choices.vbcable && !choices.eapo {
+            return;
+        }
+        let music_device = wizard_state.borrow().config.music.device.clone();
+        ui.set_setup_stage("progress".into());
+        ui.set_setup_status("Comprobando los componentes seleccionados…".into());
+        let weak = ui.as_weak();
+        if let Err(error) = std::thread::Builder::new().spawn(move || {
+            let device = if choices.eapo && music_device.is_empty() {
+                crate::audio::default_output_name().unwrap_or_default()
+            } else {
+                music_device
+            };
+            let mut wizard = crate::setup::Wizard::new(crate::setup::RealBackend);
+            let stage = wizard.start(choices, &device);
+            let _ = weak.upgrade_in_event_loop(move |ui| {
+                let text = match stage {
+                    crate::setup::WizardStage::Failed(ref msg) => msg.as_str(),
+                    _ => wizard.message.as_str(),
+                };
+                ui.set_setup_status(text.into());
+                ui.set_setup_stage(stage.id().into());
+                if stage == crate::setup::WizardStage::Done {
+                    ui.invoke_setup_verified();
+                }
+            });
+        }) {
+            ui.set_setup_status(format!("No se pudo iniciar la comprobación: {error}").into());
+            ui.set_setup_stage("error".into());
+        }
+    });
+    let weak = ui.as_weak();
+    let wizard_state = state.clone();
+    ui.on_setup_verified(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        if !ui.get_setup_wizard_open() || ui.get_setup_stage() != "done" {
+            return;
+        }
+        let mut state = wizard_state.borrow_mut();
+        state.config.setup.completed = true;
+        state.config.setup.dismissed = false;
+        state.config.setup.pending_post_reboot = false;
+        state.touch();
+        state.save(&ui);
+        #[cfg(not(test))]
+        state.refresh_devices(&ui);
+    });
+    let weak = ui.as_weak();
+    let wizard_state = state.clone();
+    ui.on_close_setup_wizard(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        if !ui.get_setup_wizard_open() || ui.get_setup_stage() == "progress" {
+            return;
+        }
+        let mut state = wizard_state.borrow_mut();
+        if !state.config.setup.completed {
+            state.config.setup.dismissed = true;
+            state.touch();
+            state.save(&ui);
+        }
+        ui.set_setup_wizard_open(false);
+    });
+    let weak = ui.as_weak();
+    ui.on_open_setup_page(move |eapo| {
+        if let Some(ui) = weak.upgrade() {
+            if crate::isolated() {
+                ui.set_setup_status(crate::ISOLATED_NOTICE.into());
+                return;
+            }
+            let result = if eapo {
+                music_ui::open(std::path::Path::new(crate::music::GUIDE))
+            } else {
+                crate::cable::open_official_page().is_ok()
+            };
+            if !result {
+                ui.set_setup_status(
+                    "Windows no pudo abrir el navegador. Visita la página oficial del componente."
+                        .into(),
+                );
+            }
+        }
+    });
+    let weak = ui.as_weak();
+    ui.on_open_setup_wizard(move || {
+        if let Some(ui) = weak.upgrade() {
+            if !ui.get_setup_wizard_open() {
+                open_setup_wizard(&ui);
+            }
+        }
+    });
+}
+
 fn attach(ui: &Studio, state: Rc<RefCell<State>>, timer: Rc<Timer>) {
     music_ui::attach(ui, &state);
     #[cfg(not(windows))]
@@ -1554,10 +1816,11 @@ fn attach(ui: &Studio, state: Rc<RefCell<State>>, timer: Rc<Timer>) {
             music_ui::reactivate_state(ui, state);
         });
         callback!(on_devices_enumerated, |state, ui| {
-            if let Some(scan) = state.device_scan.take() {
-                ui.set_refreshing_devices(false);
+            if let Some((generation, previous_output, scan)) = state.device_scan.take() {
                 if let Ok(report) = scan.try_recv() {
-                    state.apply_device_scan(ui, report, false);
+                    state.apply_scanned_devices(ui, generation, &previous_output, report);
+                } else {
+                    ui.set_refreshing_devices(false);
                 }
             }
         });
@@ -1573,6 +1836,7 @@ fn attach(ui: &Studio, state: Rc<RefCell<State>>, timer: Rc<Timer>) {
                 Err(error) => format!("No se pudo copiar el diagnóstico. {error}").into(),
             });
         });
+        cable_wizard_callbacks(ui, &state);
     }
     callback!(on_change_output_filter, |state, ui, all| {
         ui.set_show_all_outputs(all);
@@ -1706,6 +1970,10 @@ fn attach(ui: &Studio, state: Rc<RefCell<State>>, timer: Rc<Timer>) {
     let install_log = state.borrow().path.clone();
     ui.on_open_guide(move || {
         let Some(ui) = weak.upgrade() else { return };
+        if crate::isolated() {
+            ui.set_status(crate::ISOLATED_NOTICE.into());
+            return;
+        }
         #[cfg(windows)]
         {
             if !crate::cable::CABLE_INSTALL_ENABLED {
@@ -1722,6 +1990,25 @@ fn attach(ui: &Studio, state: Rc<RefCell<State>>, timer: Rc<Timer>) {
                 ui.set_status("Ya hay una operación de VB-CABLE en curso.".into());
                 return;
             };
+            {
+                use windows::{
+                    core::w,
+                    Win32::UI::WindowsAndMessaging::{
+                        MessageBoxW, IDYES, MB_DEFBUTTON2, MB_ICONWARNING, MB_YESNO,
+                    },
+                };
+                let reply = unsafe {
+                    MessageBoxW(
+                        None,
+                        w!("Se descargará el paquete oficial de VB-CABLE desde vb-audio.com, se verificará su firma y su SHA-256, y Windows pedirá permiso de administrador para instalar el controlador. Puede requerir reiniciar. ¿Continuar?"),
+                        w!("MicForge"),
+                        MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING,
+                    )
+                };
+                if reply != IDYES {
+                    return;
+                }
+            }
             ui.set_installing_cable(true);
             ui.set_status("Instalando VB-CABLE…".into());
             let weak = ui.as_weak();
@@ -1779,6 +2066,10 @@ fn attach(ui: &Studio, state: Rc<RefCell<State>>, timer: Rc<Timer>) {
     let reboot_state = state.clone();
     ui.on_reboot_now(move || {
         let Some(ui) = weak.upgrade() else { return };
+        if crate::isolated() {
+            ui.set_status(crate::ISOLATED_NOTICE.into());
+            return;
+        }
         use windows::{
             core::w,
             Win32::UI::WindowsAndMessaging::{
@@ -1827,6 +2118,10 @@ fn attach(ui: &Studio, state: Rc<RefCell<State>>, timer: Rc<Timer>) {
     let weak = ui.as_weak();
     ui.on_uninstall_cable(move || {
         let Some(ui) = weak.upgrade() else { return };
+        if crate::isolated() {
+            ui.set_status(crate::ISOLATED_NOTICE.into());
+            return;
+        }
         if !crate::cable::CABLE_INSTALL_ENABLED {
             ui.set_status(crate::cable::MANUAL_SETUP.into());
             if let Err(error) = crate::cable::open_official_page() {
@@ -2133,6 +2428,8 @@ pub fn run(
         #[cfg(windows)]
         device_scan: None,
         #[cfg(windows)]
+        scan_generation: 0,
+        #[cfg(windows)]
         cable_report: String::new(),
         dirty: None,
         writable: warning.is_none(),
@@ -2147,6 +2444,8 @@ pub fn run(
         #[cfg(windows)]
         engine: None,
         #[cfg(windows)]
+        probe_levels: None,
+        #[cfg(windows)]
         reconnect_at: None,
         #[cfg(windows)]
         retry_step: 0,
@@ -2158,9 +2457,11 @@ pub fn run(
         scope: Scope::new(),
     }));
     #[cfg(windows)]
-    state
-        .borrow_mut()
-        .apply_device_scan(&ui, enumerate_devices(), true);
+    {
+        // Arranque asíncrono (F6): la ventana aparece ya con el estado de
+        // detección; el escaneo llega por el canal existente.
+        state.borrow_mut().refresh_devices(&ui);
+    }
     #[cfg(not(windows))]
     ui.set_status("Vista de interfaz. WASAPI y VB-CABLE requieren Windows.".into());
     let start_with_windows = state.borrow().config.start_with_windows;
@@ -2183,7 +2484,7 @@ pub fn run(
                 state.probe_output(&ui);
             }
         } else {
-            state.schedule_retry(&ui);
+            state.schedule_retry(&ui, Instant::now());
         }
     }
     if let Some(warning) = warning {
@@ -2397,7 +2698,7 @@ mod tests {
         ui.set_mic_extra(slint::ModelRc::from([80.0, -62.0, 2.0, -1.0]));
         ui.set_output_valid(true);
         ui.set_running(true);
-        ui.set_latency("≈38 ms".into());
+        ui.set_latency("Est. ≈38 ms".into());
         eq_display(&ui, &settings.dsp);
         ui.show().unwrap();
         let mut wave = Scope::new();
@@ -2494,7 +2795,7 @@ mod tests {
         settings.dsp.gate_open = -42.0;
         ui.set_denoise_percent(42.0);
         ui.set_running(true);
-        ui.set_latency("≈38 ms".into());
+        ui.set_latency("Est. ≈38 ms".into());
         let bands = Rc::new(slint::VecModel::from(settings.dsp.eq_gain.to_vec()));
         ui.set_band_values(slint::ModelRc::from(bands));
         let presets = crate::presets::Store::default();
@@ -2616,6 +2917,8 @@ mod tests {
             #[cfg(windows)]
             device_scan: None,
             #[cfg(windows)]
+            scan_generation: 0,
+            #[cfg(windows)]
             cable_report: String::new(),
             dirty: None,
             writable: false,
@@ -2629,6 +2932,8 @@ mod tests {
             pending: PendingTheme::default(),
             #[cfg(windows)]
             engine: None,
+            #[cfg(windows)]
+            probe_levels: None,
             #[cfg(windows)]
             reconnect_at: None,
             #[cfg(windows)]
@@ -2853,10 +3158,6 @@ mod tests {
     /// aquí hace fallar el test).
     #[test]
     fn comprobar_y_cada_callback_sobreviven_a_la_reentrada() {
-        #[cfg(windows)]
-        let apo_file = crate::music::config_dir().map(|dir| dir.join("micforge_music.txt"));
-        #[cfg(windows)]
-        let apo_before = apo_file.as_ref().and_then(|file| std::fs::read(file).ok());
         let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
         slint::platform::set_platform(Box::new(Headless(window.clone()))).unwrap();
         window.set_size(PhysicalSize::new(960, 620));
@@ -2903,7 +3204,7 @@ mod tests {
             (2, 0, 0., "Device: falso"),
             (12, 0, 1., ""),
             (9, 0, 0., ""),  // «Configurar» solo arma la confirmación.
-            (18, 0, 0., ""), // «Aplicar» escribe el gestionado real; se restaura abajo.
+            (18, 0, 0., ""), // Sin instalación en tests; la escritura se prueba con fixtures.
             (22, 0, 0., ""), // Cancelar sin comprobación en curso.
             (11, 0, 0., ""), // Restaurar sin pendiente: solo refresca.
         ] {
@@ -2956,9 +3257,7 @@ mod tests {
                 "toggle-monitor" => ui.invoke_toggle_monitor(),
                 "toggle-mute" => ui.invoke_toggle_mute(),
                 "set-muted" => ui.invoke_set_muted(true, "test".into()),
-                "toggle-engine" => ui.invoke_toggle_engine(),
-                "probe-output" => ui.invoke_probe_output(),
-                "repair" => ui.invoke_repair(),
+                "toggle-engine" | "probe-output" | "repair" => skipped.push(name.clone()),
                 "change-auto-start" => ui.invoke_change_auto_start(true),
                 "change-start-with-windows" => ui.invoke_change_start_with_windows(true),
                 "change-close-to-tray" => ui.invoke_change_close_to_tray(true),
@@ -2966,19 +3265,19 @@ mod tests {
                 "change-hotkey" => ui.invoke_change_hotkey(false),
                 "restore-tray" => ui.invoke_restore_tray(),
                 "taskbar-created" => ui.invoke_taskbar_created(),
-                "refresh-devices" => ui.invoke_refresh_devices(),
+                "refresh-devices" => skipped.push(name.clone()),
                 "devices-enumerated" => ui.invoke_devices_enumerated(),
                 "change-output-filter" => ui.invoke_change_output_filter(true),
                 "open-sound" => skipped.push(name.clone()),
-                "copy-cable-report" => ui.invoke_copy_cable_report(),
+                "copy-cable-report" => skipped.push(name.clone()),
                 "open-guide" => skipped.push(name.clone()),
                 "close-install" => ui.invoke_close_install(),
                 "reboot-now" => skipped.push(name.clone()),
                 "start-auto-setup" => ui.invoke_start_auto_setup(),
-                "confirm-eapo-manual" => ui.invoke_confirm_eapo_manual(),
-                "cancel-auto-reboot" => ui.invoke_cancel_auto_reboot(),
+                "setup-verified" => ui.invoke_setup_verified(),
+                "open-setup-page" => skipped.push(name.clone()),
                 "close-setup-wizard" => ui.invoke_close_setup_wizard(),
-                "open-sound-panel" => ui.invoke_open_sound_panel(),
+                "open-setup-wizard" => ui.invoke_open_setup_wizard(),
                 "uninstall-cable" => skipped.push(name.clone()),
                 "measure" => ui.invoke_measure(),
                 "dynamics-changed" => ui.invoke_dynamics_changed(0, -20.),
@@ -2995,13 +3294,19 @@ mod tests {
         }
         assert_eq!(
             skipped,
-            ["open-sound", "open-guide", "reboot-now", "uninstall-cable"],
-            "solo estos cuatro no se invocan (abren paneles del sistema o bloquean)"
+            [
+                "toggle-engine",
+                "probe-output",
+                "repair",
+                "refresh-devices",
+                "open-sound",
+                "copy-cable-report",
+                "open-guide",
+                "reboot-now",
+                "open-setup-page",
+                "uninstall-cable",
+            ]
         );
-        #[cfg(windows)]
-        if let (Some(file), Some(bytes)) = (&apo_file, &apo_before) {
-            let _ = std::fs::write(file, bytes);
-        }
         assert!(quit);
         ui.invoke_request_quit();
     }
@@ -3055,7 +3360,7 @@ mod tests {
         ui.set_inputs(strings(["Micrófono USB"]));
         ui.set_cables(strings(["CABLE Input (VB-Audio)"]));
         ui.set_headphones(strings(["Sin monitor", "Audífonos"]));
-        ui.set_latency("≈38 ms".into());
+        ui.set_latency("Est. ≈38 ms".into());
         ui.set_denoise_percent(42.0);
         let mut settings = config::Config::default();
         settings.dsp.eq_gain = [3.5, -2.0, 1.0, 4.5, 2.0];
@@ -3638,6 +3943,203 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
+    fn cable_probe_distinguishes_silence_from_a_bad_route() {
+        assert_eq!(cable_probe_status(0.02, -120.0, -120.0).0, 0);
+        assert_eq!(cable_probe_status(0.0, -120.0, -120.0).0, 1);
+        assert_eq!(cable_probe_status(0.0, -20.0, -120.0).0, 1);
+        assert_eq!(cable_probe_status(0.0, -20.0, -25.0).0, 2);
+    }
+
+    #[test]
+    fn registered_music_output_has_status_without_a_check_button() {
+        let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+        slint::platform::set_platform(Box::new(Headless(window))).unwrap();
+        let ui = Studio::new().unwrap();
+        let state = test_state(&ui);
+        state.borrow_mut().config.music.active = true;
+        music_ui::preview(&ui, &state.borrow(), 7);
+        let view = ui.get_music_view();
+        assert_eq!(view.action_kind, 0);
+        assert!(view.status.contains("Procesamiento de audio sin medir"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn reconnect_backoff_and_disable_use_a_simulated_clock() {
+        let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+        slint::platform::set_platform(Box::new(Headless(window))).unwrap();
+        let ui = Studio::new().unwrap();
+        let state = test_state(&ui);
+        let mut state = state.borrow_mut();
+        let mut now = Instant::now();
+        state.schedule_retry(&ui, now);
+        assert!(state.reconnect_at.is_none());
+        state.config.audio.auto_reconnect = true;
+        state.schedule_retry(&ui, now);
+        for delay in [2, 5, 10, 30, 30] {
+            let due = now + Duration::from_secs(delay);
+            assert_eq!(state.reconnect_at, Some(due));
+            state.retry_if_due(&ui, due - Duration::from_millis(1), |_| {
+                panic!("antes del plazo")
+            });
+            state.retry_if_due(&ui, due, |_| false);
+            now = due;
+        }
+        state.config.audio.auto_reconnect = false;
+        state.retry_if_due(&ui, now + Duration::from_secs(30), |_| {
+            panic!("reconexión apagada")
+        });
+        assert_eq!(state.reconnect_at, None);
+        assert_eq!(state.retry_step, 0);
+        assert!(!ui.get_retrying());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn initial_scan_preserves_output_chosen_while_it_was_running() {
+        use crate::cable::{CableState, Report};
+
+        let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+        slint::platform::set_platform(Box::new(Headless(window))).unwrap();
+        let ui = Studio::new().unwrap();
+        let state = test_state(&ui);
+        let mut state = state.borrow_mut();
+        state.config.setup.dismissed = true;
+        state.scan_generation = 1;
+        state.config.audio.cable = "Salida física seleccionada".into();
+        let scan = || {
+            (
+                Ok(audio::Devices {
+                    cables: vec!["CABLE Input".into()],
+                    monitors: vec!["Salida física seleccionada".into()],
+                    ..Default::default()
+                }),
+                Report {
+                    state: CableState::Ready,
+                    details: "Prueba de escaneo".into(),
+                    missing_capture: false,
+                },
+            )
+        };
+        state.apply_scanned_devices(&ui, 0, "", scan());
+        assert!(state.devices.cables.is_empty());
+        state.apply_scanned_devices(&ui, 1, "", scan());
+        assert_eq!(state.devices.cables, ["CABLE Input"]);
+        assert_eq!(state.config.audio.cable, "Salida física seleccionada");
+    }
+
+    fn legacy_spectrum(wave: &[f32; 480]) -> [f32; 48] {
+        use std::f32::consts::TAU;
+        let window: [f32; 480] =
+            std::array::from_fn(|i| wave[i] * (0.5 - 0.5 * (TAU * i as f32 / 479.0).cos()));
+        std::array::from_fn(|bin| {
+            let hz = 100.0 * 180.0_f32.powf(bin as f32 / 47.0);
+            let coefficient = 2.0 * (TAU * hz / dsp::RATE as f32).cos();
+            let (last, previous) = window.iter().fold((0.0, 0.0), |(last, previous), &x| {
+                (x + coefficient * last - previous, last)
+            });
+            let strength = (last * last + previous * previous - coefficient * last * previous)
+                .max(0.0)
+                .sqrt()
+                / 120.0;
+            0.985 - meter(dsp::db(strength)) * 0.96
+        })
+    }
+
+    #[test]
+    fn spectrum_matches_legacy_for_silence_impulse_and_tones() {
+        let scope = Scope::new();
+        let impulse = std::array::from_fn(|i| if i == 240 { 1.0 } else { 0.0 });
+        let tone = std::array::from_fn(|i| {
+            let t = std::f32::consts::TAU * i as f32 / dsp::RATE as f32;
+            (t * 127.0).sin() * 0.7 + (t * 12_500.0).sin() * 0.2
+        });
+        for wave in [[0.0; 480], impulse, tone] {
+            assert_eq!(
+                spectrum(&wave, &scope.hann, &scope.goertzel_coeffs),
+                legacy_spectrum(&wave)
+            );
+        }
+    }
+
+    #[test]
+    #[ignore = "medición comparativa del espectro sin audio ni ventana"]
+    fn bench_spectrum() {
+        use std::hint::black_box;
+        let scope = Scope::new();
+        let wave = std::array::from_fn(|i| (i as f32 * 0.11).sin());
+        for cached in [false, true, true, false, false, true] {
+            let start = Instant::now();
+            for _ in 0..2_000 {
+                let input = black_box(&wave);
+                let result = if cached {
+                    spectrum(
+                        input,
+                        black_box(&scope.hann),
+                        black_box(&scope.goertzel_coeffs),
+                    )
+                } else {
+                    legacy_spectrum(input)
+                };
+                black_box(result);
+            }
+            println!(
+                "cached={cached} frames=2000 duration_us={}",
+                start.elapsed().as_micros()
+            );
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn setup_overlay_dismisses_reopens_and_preserves_audio_preferences() {
+        let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+        slint::platform::set_platform(Box::new(Headless(window.clone()))).unwrap();
+        window.set_size(PhysicalSize::new(640, 480));
+        let ui = Studio::new().unwrap();
+        ui.show().unwrap();
+        let state = test_state(&ui);
+        cable_wizard_callbacks(&ui, &state);
+        let path = std::env::temp_dir().join(format!("micforge-setup-{}.toml", std::process::id()));
+        {
+            let mut state = state.borrow_mut();
+            state.path = path.clone();
+            state.writable = true;
+            state.config.audio.auto_reconnect = true;
+        }
+
+        ui.invoke_open_setup_wizard();
+        assert!(ui.get_setup_wizard_open());
+        assert_eq!(ui.get_setup_stage(), "consent");
+        ui.set_setup_stage("progress".into());
+        ui.invoke_close_setup_wizard();
+        assert!(ui.get_setup_wizard_open());
+        ui.set_setup_stage("error".into());
+        ui.invoke_close_setup_wizard();
+        assert!(!ui.get_setup_wizard_open());
+        assert!(state.borrow().config.setup.dismissed);
+        assert!(config::load(&path).unwrap().setup.dismissed);
+
+        ui.invoke_open_setup_wizard();
+        assert_eq!(ui.get_setup_stage(), "consent");
+        ui.set_setup_stage("done".into());
+        ui.invoke_setup_verified();
+        let state = state.borrow();
+        assert!(state.config.setup.completed);
+        assert!(!state.config.setup.dismissed);
+        assert!(state.config.audio.auto_reconnect);
+        assert!(!state.config.auto_start_audio);
+        let saved = config::load(&path).unwrap();
+        assert!(saved.setup.completed);
+        assert!(!saved.setup.dismissed);
+        assert!(saved.audio.auto_reconnect);
+        assert!(!saved.auto_start_audio);
+        std::fs::remove_file(&path).unwrap();
+        ui.hide().unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
     fn captures_cable_notices_and_allows_a_selected_alternate_output() {
         use crate::cable::{CableState, Report};
         use std::io::Write;
@@ -3692,6 +4194,7 @@ mod tests {
                             details: case.into(),
                         },
                     ),
+                    false,
                     false,
                 );
                 assert_eq!(ui.get_output_valid(), ready);

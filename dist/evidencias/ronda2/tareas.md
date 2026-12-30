@@ -1,0 +1,7 @@
+﻿- [x] 0/D6: resguardo, guardas de estado real y base dff0813 compilada y escaneada.
+- [x] C: revisión offline y asistente simulado; ambos instaladores automáticos quedan desactivados.
+- [x] R: 133 pruebas por toolchain, revisión FFI, Goertzel y PE del release MSVC compilado desde ZIP.
+- [ ] G: 100 ciclos debug, 300 ciclos release y 12 escenarios registrados; no se cerraron los escenarios con motor y audio activos.
+- [ ] E: seis ventanas A/B y soak minimizado válidos; RAM fuera de presupuesto y soak mixto pendiente.
+- [x] F: informe y dos ZIP comprobados. Publicación bloqueada; los artefactos anteriores conservan sus hashes.
+- [x] Limpieza: cinco extracciones regenerables retiradas; a los 120 s quedaron 20.175.814.656 B libres, 6.549.619.344 B por debajo de la meta.

@@ -1,0 +1,9 @@
+﻿Base: dff0813ba788d62a4379bf8a9b03d6667ce4c9aa
+Padre: 01124720213bb5633c16a780dd4c4d64662bc103
+Cambios de aislamiento: docs/decisiones.md, src/cable/install.rs, src/diagnostics.rs, src/main.rs, src/music.rs, src/setup.rs, src/ui/mod.rs, src/ui/music_ui.rs
+Los dos builds usan MSVC x64, --locked --offline --release, CARGO_INCREMENTAL=0 y CARGO_PROFILE_DEV_DEBUG=0.
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

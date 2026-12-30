@@ -56,7 +56,7 @@ impl Default for Dsp {
     }
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
     pub theme: usize,
@@ -108,7 +108,7 @@ impl Default for Audio {
             input: String::new(),
             cable: String::new(),
             monitor_device: String::new(),
-            auto_reconnect: true,
+            auto_reconnect: false,
             first_probe_done: false,
             strongest_channel: false,
             playback_buffer_ms: 35,
@@ -134,44 +134,21 @@ impl Audio {
     }
 }
 
-impl Default for Config {
-    fn default() -> Self {
-        Self {
-            theme: 0,
-            variant: 0,
-            accent: 0,
-            theme_schema: 0,
-            start_with_windows: false,
-            auto_start_audio: true,
-            minimize_to_tray: false,
-            close_to_tray: false,
-            mute_hotkey: false,
-            config_open: false,
-            eq_preset: crate::presets::Selection::default(),
-            mic_preset: crate::presets::Selection::default(),
-            audio: Audio::default(),
-            dsp: Dsp::default(),
-            music: crate::music::Music::default(),
-            setup: Setup::default(),
+pub fn settings_path() -> io::Result<PathBuf> {
+    // Costura de prueba sin cambio de comportamiento: las pruebas pueden
+    // fijar MICFORGE_CONFIG_PATH a una copia desechable bajo %TEMP%.
+    if let Some(path) = std::env::var_os("MICFORGE_CONFIG_PATH") {
+        if !path.is_empty() {
+            return Ok(PathBuf::from(path));
         }
     }
-}
-
-pub fn settings_path() -> io::Result<PathBuf> {
     #[cfg(windows)]
     {
-        let path = appdata_settings()?;
-        if !path.exists() {
-            if let Ok(executable) = std::env::current_exe() {
-                if let Some(directory) = executable.parent() {
-                    let portable = directory.join("config.toml");
-                    if portable.is_file() {
-                        let _ = fs::copy(portable, &path);
-                    }
-                }
-            }
-        }
-        Ok(path)
+        // F2: nunca se copia un `config.toml` junto al ejecutable. Si no
+        // existe configuración en %APPDATA%, `load` devuelve los defectos
+        // y el primer guardado la crea allí. Los paquetes solo distribuyen
+        // `config.example.toml`.
+        appdata_settings()
     }
     #[cfg(not(windows))]
     Ok(std::env::current_dir()?.join("config.toml"))
@@ -195,10 +172,15 @@ pub fn load(path: &Path) -> Result<Config, Box<dyn std::error::Error>> {
 }
 
 pub fn save(path: &Path, config: &Config) -> Result<(), Box<dyn std::error::Error>> {
+    use std::io::Write;
     let data = stable_toml(config)?;
     let temp = path.with_extension("toml.tmp");
-    fs::write(&temp, data)?;
-    fs::rename(temp, path)?;
+    {
+        let mut file = fs::File::create(&temp)?;
+        file.write_all(data.as_bytes())?;
+        file.sync_all()?;
+    }
+    fs::rename(&temp, path)?;
     Ok(())
 }
 
@@ -280,6 +262,78 @@ mod tests {
         assert_eq!(
             (loaded.theme, loaded.variant, loaded.dsp.gain),
             (1, 1, 12.0)
+        );
+    }
+
+    /// PARTE A (F1): los defectos del producto son apagados y el buffer es 35.
+    #[test]
+    fn defaults_son_apagados_y_buffer_35() {
+        let config = Config::default();
+        assert!(!config.auto_start_audio);
+        assert!(!config.audio.auto_reconnect);
+        assert_eq!(config.audio.playback_buffer_ms, 35);
+        assert_eq!(config.audio.pending_buffer_ms, 0);
+    }
+
+    /// F1: un archivo ausente devuelve los defectos (sin arrancar solo).
+    #[test]
+    fn load_de_archivo_ausente_devuelve_defectos() {
+        let path = std::env::temp_dir().join(format!(
+            "micforge-config-ausente-{}.toml",
+            std::process::id()
+        ));
+        let _ = fs::remove_file(&path);
+        let config = load(&path).unwrap();
+        assert!(!config.auto_start_audio);
+        assert!(!config.audio.auto_reconnect);
+        assert_eq!(config.audio.playback_buffer_ms, 35);
+    }
+
+    /// F1: los valores explícitos del usuario se conservan tal cual.
+    #[test]
+    fn load_conserva_valores_explicitos() {
+        let config: Config = toml::from_str(
+            "auto_start_audio = true\n[audio]\nauto_reconnect = true\nplayback_buffer_ms = 20\n",
+        )
+        .unwrap();
+        assert!(config.auto_start_audio);
+        assert!(config.audio.auto_reconnect);
+        assert_eq!(config.audio.playback_buffer_ms, 20);
+    }
+
+    /// F1/F2: el ejemplo distribuido parsea y en los campos auditados
+    /// coincide con `Config::default()` (sin `config.toml` en el paquete).
+    #[test]
+    fn config_example_coincide_con_default_en_campos_auditados() {
+        let text = include_str!("../../config.example.toml");
+        let config: Config = toml::from_str(text).unwrap();
+        let default = Config::default();
+        assert_eq!(config.auto_start_audio, default.auto_start_audio);
+        assert_eq!(config.audio.auto_reconnect, default.audio.auto_reconnect);
+        assert_eq!(
+            config.audio.playback_buffer_ms,
+            default.audio.playback_buffer_ms
+        );
+        assert_eq!(
+            config.audio.pending_buffer_ms,
+            default.audio.pending_buffer_ms
+        );
+        assert_eq!(config.dsp.gain, default.dsp.gain);
+        assert_eq!(config.theme, default.theme);
+    }
+
+    /// C4/F2: ningún paquete debe llevar un `config.toml` personal. La
+    /// raíz del repo debe contener solo el ejemplo distribuible.
+    #[test]
+    fn el_paquete_no_contiene_config_personal() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        assert!(root.join("config.example.toml").is_file());
+        assert!(
+            !root.join("config.toml").exists()
+                || root.join("config.toml").canonicalize().is_ok_and(|path| {
+                    path != root.join("config.toml").canonicalize().unwrap_or_default()
+                }),
+            "config.toml en la raíz del repo: debe eliminarse del paquete"
         );
     }
 }

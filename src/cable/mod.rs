@@ -3,6 +3,7 @@ mod download;
 mod install;
 pub use detection::{default_render_id, detect, detect_for_ui, write_probe, CableState, Report};
 
+// Falta vincular la operación elevada al paquete verificado completo (F7).
 pub const CABLE_INSTALL_ENABLED: bool = false;
 pub const MANUAL_SETUP: &str = "Si ya lo tienes instalado, no lo reinstales: pulsa Actualizar. Instala solo si no aparece \"CABLE Input\" en Sonido.";
 

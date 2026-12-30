@@ -1,7 +1,7 @@
 # Instalador de MicForge
 
-`tools\crear-instalador.ps1` genera el instalador con Inno Setup 6 o, si no está
-instalado, un ZIP portable en `dist\MicForge-portable.zip`.
+`tools\crear-instalador.ps1` prepara los ZIP del candidato en `%TEMP%\opencode\micforge\candidato-*`.
+Con `-WithInstaller` también compila el instalador de Inno Setup 6 en esa carpeta.
 
 ## Instalador
 
@@ -9,8 +9,8 @@ instalado, un ZIP portable en `dist\MicForge-portable.zip`.
 - Crea accesos directos en el menú Inicio y, opcionalmente, en el escritorio.
 - La tarea opcional "Iniciar con Windows" escribe `HKCU\...\Run` con
   `MicForge.exe --autostart` (sin elevación).
-- No incluye VB-CABLE ni Equalizer APO por licencias. El asistente del primer
-  arranque los gestiona.
+- No incluye VB-CABLE ni Equalizer APO. El asistente comprueba su configuración
+  y enlaza a las páginas oficiales para la instalación manual.
 - El desinstalador conserva `%APPDATA%\MicForge` salvo que el usuario responda
   Sí a la pregunta expresa de borrar configuración y presets.
 

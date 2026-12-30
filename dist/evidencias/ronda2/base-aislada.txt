@@ -1,0 +1,2 @@
+﻿Base aislada: dff0813 (padre 0112472).
+El archivo de Git tiene finales LF y el de trabajo CRLF; contenido equivalente. Al sincronizar la base se copia .cargo/config.toml de trabajo byte por byte.

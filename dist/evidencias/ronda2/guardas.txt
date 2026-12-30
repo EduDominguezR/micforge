@@ -1,0 +1,4 @@
+﻿DetectionID comparados: 13.
+Lista final de la suite: SHA-256 04914A1272ABE7DEBBA31F786F18FF1B3F911B06D9C6319A2CF2E3C5D449F215.
+El ensayo nativo depuró la salida del cable en lectura; no procesó voz ni reprodujo tonos.
+El registro de inicio y los archivos de configuración reales se cotejaron antes y después de cada arranque aislado.

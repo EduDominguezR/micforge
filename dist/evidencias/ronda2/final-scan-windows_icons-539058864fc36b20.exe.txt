@@ -1,0 +1,3 @@
+Scan starting...
+Scan finished.
+Scanning C:\Users\reyes\AppData\Local\Temp\opencode\micforge\ronda2-20261229-193120\final-windows_icons-539058864fc36b20.exe found no threats.
